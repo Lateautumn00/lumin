@@ -18,6 +18,7 @@
     "electron-log": "5.4.4",
     "electron-updater": "6.8.11",
     "iconv-lite": "0.7.3",
+    "koffi": "3.3.8",
     "onnxruntime-node": "1.31.1",
     "pdfjs-dist": "6.5.438"
   },

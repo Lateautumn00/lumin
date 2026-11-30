@@ -41,6 +41,9 @@ describe('file-scanner 注册入口', () => {
     // M75 并入三页签：通道数增加且不冲突
     expect(ipc.length).toBeGreaterThan(6)
     expect(tasks.length).toBeGreaterThan(3)
+    // M86 并入占用查询：unlock-query / unlock-kill 两同步通道（spec §9.1）
+    expect(ipc).toContain('unlock-query')
+    expect(ipc).toContain('unlock-kill')
   })
 
   it('registerMain 复用同一注册表（壳侧入口）', () => {
