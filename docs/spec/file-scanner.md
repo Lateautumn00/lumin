@@ -141,6 +141,60 @@
 4. 重复：递归分组、非递归仅一层、阈值过滤、`DF_ROOT_INVALID` 正确。
 5. 对比：四类分类正确；关闭修改时间比较后时间差不再产生差异；内容比较可识别 >64KB 前缀相同的尾部差异；汇总计数不受截断影响；`FC_ROOT_INVALID` 正确。
 6. 页签切换不丢结果、不中断任务；三任务并发互不干扰；取消后无残留。
+
+## 9. M86 新增：占用查询与解除（2026-11-30，plan Q85 / §4.86）
+
+> 动作集锁定 **L1（识别占用进程 + 引导）+ L2（用户确认后结束进程）**；L3（重启后删除）与 L4/L5（跨进程强关句柄、内核驱动）明确不做。
+> 依赖 `koffi 3.3.8`（已登记 plan §1.1「M86 新增」），主进程经 FFI 调 `rstrtmgr.dll` Restart Manager。
+> Spike 实测依据：`docs/opencode/feature-research-file-unlock-2026-11-30.md` §9（Electron 45.3.1 加载通过、单查询 <100ms、`RM_PROCESS_INFO` stride=668）。
+
+### 9.1 页签与通道对照
+
+| Tab（`TabKey`） | 视图                                       | 通道（`file-scanner:{action}`）         | 错误码前缀 |
+| --------------- | ------------------------------------------ | ---------------------------------------- | ---------- |
+| `unlock`        | `renderer/tabs/UnlockTab.vue`（第 8 页签） | `unlock-query`、`unlock-kill`（均同步）  | `FU_*`     |
+
+- `MergedPrefix` 扩为 `rename | clean | disk | zip | unlock`，settings 键 `tools.file-scanner.unlock.*`。
+- 查询单次 <100ms → **同步单 invoke，不走三段式**（AGENTS §6 三段式仅长任务触发）。
+
+### 9.2 字段级清单
+
+| 能力     | 规则                                                                                                                                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 输入     | 单个路径（拖拽 / 点击 DropZone 选择文件 / 「选择文件夹」按钮，文件与文件夹均接受——壳 bridge 无通用 pick-file 通道，「选择文件」由 DropZone 点击承担，不新增第 3 通道）；路径经 zod 校验非空字符串；不接受 UNC `\\` 开头与 `\\?\` 前缀（`FU_PATH_UNSUPPORTED`，本地固定盘边界）；文件夹经 `pickDirectory` 选择 |
+| 查询-文件 | 注册单文件 → `RmGetList`；返回进程列表 `{ pid, 应用名, 类型, 可重启 }`；`got=0` → 结果态「未被占用」（**非报错态**）                                                                            |
+| 查询-文件夹 | **RM 不支持目录路径**（Spike 实测恒 rc=5）→ 主进程递归枚举内部文件（不跟随符号链接/junction、遇错计入 `skipped`）后批量注册查询；文件数 **上限 1,000**（超出 → `FU_TOO_MANY_FILES`，提示缩小范围）；加载态可取消——同步 invoke 无法中断主进程枚举，取消语义 = **放弃本次在途结果**（UI 立即可操作，结果到达后丢弃，spec §9.5 验收口径） |
+| 结果表   | 列：应用名（`strAppName`）/ PID / 进程类型（主窗口·服务·控制台等，中文映射）/ 操作列；多进程按 PID 升序；应用名为空时回退 `进程 (PID)`                                                                                                    |
+| L1 操作  | 「打开文件位置」（壳层 shell.showItemInFolder）、「复制 PID」（剪贴板）、「结束进程」（进入 L2 确认流）                                                                                                                                                       |
+| L2 确认  | 点击「结束进程」→ Naive UI `NPopconfirm`/对话框展示**进程名 + PID + 风险文案**（「进程未保存的数据将丢失」）→ 确认后 `unlock-kill`；**逐项确认，不提供批量结束**                                |
+| L2 执行  | 主进程 `taskkill /PID <pid> /T /F`（经 `node-kit runProcess` 数组传参，禁 shell 拼接）；**拒绝**：PID ≤0、PID = 自身/父进程（`FU_KILL_FORBIDDEN`）、系统关键进程（pid 0–4 及会话 0 进程，`FU_KILL_FORBIDDEN`）；`taskkill` 非 0 退出 → `FU_KILL_FAILED`（带 stderr detail） |
+| L2 后置  | 成功 → 该行标记「已结束」，自动**重新查询一次**刷新占用状态；失败 → 行内错误 + 重试按钮                                                                                                                                                                      |
+| 三态     | 空态：DropZone + 「选择文件夹」按钮 + 说明文案（「查询哪些进程正在占用文件或文件夹」）+ 未选目标 NEmpty；加载态：进度文案 + 「取消」（放弃在途结果）；报错态：`role="alert"` + `FU_*` 中文文案 + 重试（`isRetryable`） |
+
+### 9.3 错误码
+
+| 码                     | 文案                                                   | 可重试 |
+| ---------------------- | ------------------------------------------------------ | ------ |
+| `FU_INVALID_PAYLOAD`   | 参数无效                                               | 否     |
+| `FU_PATH_UNSUPPORTED`  | 仅支持本地固定盘路径（不支持网络盘或 UNC 路径）         | 否     |
+| `FU_PATH_NOT_FOUND`    | 路径不存在或无权限访问                                 | 是     |
+| `FU_TOO_MANY_FILES`    | 目录内文件超过 1,000 个，请缩小范围或直接选择文件      | 否     |
+| `FU_QUERY_FAILED`      | 查询失败（Restart Manager 调用异常）                   | 是     |
+| `FU_KILL_FAILED`       | 结束进程失败（进程可能已退出或权限不足）               | 是     |
+| `FU_KILL_FORBIDDEN`    | 不允许结束该进程（系统进程或本应用自身）               | 否     |
+
+### 9.4 不做（边界）
+
+L3 重启后删除、L4 跨进程强关句柄、L5 内核驱动；批量结束进程；网络盘/UNC 查询；句柄级明细（不展示 handle 值与句柄类型）；常驻监控（仅单次查询，不做实时盯盘）；杀进程不提供「优雅关闭优先」两段策略（首版直接 `taskkill /F`，避免向第三方进程注入窗口消息的复杂度）。
+
+### 9.5 验收（M86）
+
+1. 文件被独占锁定 → 查询返回正确 PID 与应用名（e2e 用 PowerShell `FileShare.None` 构造）；未锁定 → 「未被占用」不报错。
+2. 文件夹场景：内部 1 个文件被锁 → 查出对应进程；>1,000 文件 → `FU_TOO_MANY_FILES`。
+3. 结束进程：确认流展示进程名 + PID；结束自身 PID → `FU_KILL_FORBIDDEN`；真实结束外部测试进程后重新查询显示「未被占用」。
+4. UNC 路径输入 → `FU_PATH_UNSUPPORTED`；不存在路径 → `FU_PATH_NOT_FOUND`。
+5. 单测覆盖：结构体解析（stride=668 偏移）、目录枚举上限、taskkill 拒绝矩阵、错误码映射（≥80%）；本包 chunk 复测 <200KB gzip；`pnpm gate` 全绿。
+6. R2 八类映射：本页签以「文件被占用」为正向主场景，其余七类按文件 IO 通用口径记录 `docs/smoke/file-scanner.md`。
 7. 单测覆盖三页签 schema / contract / errors / worker / node / client；本包 ≥80%；e2e `apps/desktop/e2e/file-scanner-smoke.spec.ts`。
 8. R2 八类异常逐条记录于 `docs/smoke/file-scanner.md`；chunk gzip 计入 R5 口径；`pnpm gate` 全绿。
 
