@@ -235,3 +235,58 @@ CSS 复用壳 tokens 与既有 Tailwind 扫描范围（`main.css @source` 已含
 | R2 八类映射     | 1 中文空格路径 ✅（e2e）；2 占用 ✅（目标被占用 → `ZP_TARGET_INVALID`）；3 加密包 ✅（不支持，按损坏拒绝 `ZP_ARCHIVE_INVALID`）；4 超大/超多 ✅（10GiB / 10 万条目上限）；5 取消 ✅（任务 `CANCELLED` + 临时产物清理）；6 并发 ✅（壳队列排队）；7 磁盘满 ✅（写失败统一 `ZP_TARGET_INVALID`，文案含磁盘空间不足）；8 断电恢复 ✅（先写临时再改名，无半成品） | ✅ 全部有覆盖路径                                                  |
 | chunk（R5）     | `pnpm build` 实测                                                                                                                                                                                                                                                                                                                                             | ✅ `file-scanner-*.js` = 229,129 B raw / **46.1KB gzip**（<200KB） |
 | 运行时资产      | —                                                                                                                                                                                                                                                                                                                                                             | 无新增（`fflate` 打进工具 chunk，零新增二进制）                    |
+
+---
+
+## M86 并入页签：占用查询与解除（2026-11-30，plan Q85 / §4.86，spec §9）
+
+> 新增依赖 **koffi 3.3.8**（FFI 调 `rstrtmgr.dll` Restart Manager，MIT / win32-x64 预编译）；`apps/desktop` dependencies 声明 koffi（`externalizeDepsPlugin` 外置）+ `electron-builder.yml` asarUnpack `koffi`/`@koromix`；`file-scanner` **version 0.4.0**（第 8 页签「占用查询」）。
+
+### 1. 自动化结果
+
+| 命令                                                                                       | 结果                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm vitest run packages/tools/file-scanner/src/unlock`                                    | **7 文件 59 用例全过**（schema / contract / errors / dir / rm / node / client）                                                                                             |
+| `pnpm coverage`                                                                            | 全仓阈值通过（`file-scanner/src/**/*.ts` 各指标 ≥80%）                                                                                                                      |
+| `pnpm --filter @lumin/desktop exec playwright test file-scanner-smoke`                      | **18 passed（1.1m）**，其中 M86 新增 5 例                                                                                                                                   |
+| `pnpm lint` / `pnpm typecheck` / `pnpm boundary` / `pnpm audit:high`                        | 全绿（audit 仅 2 个既有 moderate（minimatch，dev 链），0 high/critical）                                                                                                    |
+
+### 2. M86 e2e 5 例（真实 Electron + 真实 Restart Manager）
+
+| #   | 用例                                  | 断言                                                                                                                                                                        | 结果 |
+| --- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| 1   | UI 空态 + 未锁定文件                  | 页签说明文案 /「选择文件夹」/ DropZone 提示可见；未锁定文件 → `{kind:'file', scanned:1, processes:[]}`，无错误码                                                            | 通过 |
+| 2   | 独占文件检出（§9.5-1）                | `fs.openSync(r+)` 持锁 → 轮询 `unlock-query` 返回进程表含**测试进程 pid**，`name`/`appType` 字段合法                                                                        | 通过 |
+| 3   | 目录场景 + 上限（§9.5-2）             | 目录内 1 文件持锁 → `{kind:'dir', scanned:1}` 且检出该 pid；1,001 文件目录 → `FU_TOO_MANY_FILES`                                                                           | 通过 |
+| 4   | 拒绝矩阵 + 路径错误码（§9.5-3/4）     | pid 0 / 4 → `FU_KILL_FORBIDDEN`；真实主进程 pid → detail `own`；启动器（主进程父进程）→ detail `parent`；pid 1.5 → `FU_INVALID_PAYLOAD`；UNC → `FU_PATH_UNSUPPORTED`；不存在 → `FU_PATH_NOT_FOUND` | 通过 |
+| 5   | 结束外部持锁进程（§9.5-3）            | PowerShell `FileShare.None` 持锁 → 检出其 pid → `unlock-kill` → `{ok:true}` → 重新查询 `processes:[]`（后置重查）                                                           | 通过 |
+
+> 用例 4 备注：Playwright 启动链中 `app.process().pid` 是主进程的**父级启动器**（主进程 `ppid` 指向它），故用 `app.evaluate` 取真实主进程 pid 断言 `own`，并对启动器断言 `parent`——`own`/`parent` 两分支均为拒绝路径，覆盖比原计划更全。
+
+### 3. R2 八类异常逐条（占用查询页签）
+
+| #   | 场景          | 实测方式与结果                                                                                                                                                                                                                                            | 结果           |
+| --- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| 1   | 中文/空格路径 | e2e 用中文文件名（`被锁文件.txt` / `持锁文件.txt`）全链路；冒烟脚本 `子 目录\自由 文件.txt`（**目录与文件名均含中文与空格**）查询 rc-ok（临时根目录仍 ASCII，规避本机 Node fs 环境限制）                          | 通过           |
+| 2   | 文件被占用    | **正向主场景**：e2e 用例 2/3/5（独占锁检出 → 结束 → 重查未占用）；冒烟脚本自锁检出 `query=1`（含自身 pid）；单测 `queryLockers` 结构体解析与调用序                                                                                                          | 通过           |
+| 3   | 加密文件      | 冒烟脚本 `cipher /e`（EFS）加密后查询 rc-ok；本页签只按路径注册 RM、**不读取文件内容**，加密状态不影响查询                                                                                                                                                    | 通过           |
+| 4   | 超大文件      | 冒烟脚本 `ftruncate` 造 **2GB** 文件查询 rc-ok（不读内容，开销恒定）；目录口径 1,001 文件 → `FU_TOO_MANY_FILES`（e2e 用例 3）                                                                                                                                | 通过           |
+| 5   | 任务取消      | 加载态含进度文案 +「取消」，语义 = **放弃本次在途结果**（同步 invoke 无法中断主进程枚举，spec §9.2 已定口径）；实测查询 **11–116ms**（冒烟 200 次统计），加载窗口极短，e2e 无法稳定点击到取消——组件实现与令牌丢弃逻辑如实记录，人工可目测一次加载态 | ⚠️ 口径内通过  |
+| 6   | 并发溢出      | 冒烟脚本**连续 200 次查询：0 失败**、总 5.8s、单次 max 116ms（每查独立 `RmStartSession → RmEndSession`，无会话泄漏、不触 128 会话上限）；同步单 invoke 无任务队列，renderer 串行发起                              | 通过           |
+| 7   | 磁盘满        | 不适用：查询**只读**（零磁盘写入），结束进程不落盘，无写失败路径                                                                                                                                | 不适用         |
+| 8   | 断电恢复      | 不适用：无持久状态、无任务队列、无临时文件；RM 会话随进程退出由系统释放，重启即用                                                                                                              | 不适用         |
+
+### 4. 体积与资产（R5，M86 后复测）
+
+| 项                                | raw        | gzip       | 说明                                                                                                     |
+| --------------------------------- | ---------- | ---------- | -------------------------------------------------------------------------------------------------------- |
+| 工具 chunk（`file-scanner-*.js`） | 116,037 B  | **30.5KB** | 含八页签全部 renderer 代码（实测含 unlock/rename/zip 标记），远低于 200KB gzip 上限；M81 记录的 229KB raw 为 M85 `minify=true` **之前**的口径，不可直接对比 |
+| 运行时资产                        | —          | —          | **renderer 零新增**；koffi 为随包原生模块（`node_modules`，主进程经 externalizeDepsPlugin 加载，asarUnpack 解包），不进 renderer 口径；无 worker / wasm / 新二进制          |
+
+### 5. 关键实现核对
+
+- **通道**：新增 `file-scanner:unlock-query` / `unlock-kill` 两同步通道（`MergedPrefix` 增 `unlock`），注册日志 `file-scanner unlock registered`。
+- **错误码**：`FU_*` 7 个（spec §9.3），页面中文文案 + `isRetryable` 决定重试入口；结构化错误委托 `@lumin/shared`。
+- **设置命名空间**：`tools.file-scanner.unlock.*` 已在 MergedPrefix 覆盖（本页签暂无持久化设置项）。
+- **页签状态**：沿用 `display-directive="show"`，切页签保留查询结果与行级「已结束/失败」标记。
+- **e2e 输入框定位**：M86 起 `input[type=file]` 在文件校验/占用查询两页签常驻，按 DropZone `aria-label` 限定选择器（M82 同口径）。

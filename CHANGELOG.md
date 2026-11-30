@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **M86 文件/文件夹占用查询与解除**（`@lumin/tool-file-scanner` 第 8 页签「占用查询」，`version 0.4.0`，plan Q85/§4.86、spec §9，2026-11-30）：主进程经 **koffi 3.3.8** FFI 调 `rstrtmgr.dll` Restart Manager（`RmStartSession → RmRegisterResources → RmGetList`，`ERROR_MORE_DATA` 按 `pnProcInfoNeeded` 二次分配，`RM_PROCESS_INFO` 按 Spike 实测 stride=668 解析，会话键随机 GUID、`finally RmEndSession`），同步两通道 `file-scanner:unlock-query` / `unlock-kill`（查询实测 <100ms，不走三段式）；文件直查、文件夹递归枚举后批量注册（不跟随符号链接/junction 防祖先回绕、读取失败计 skipped、上限 1,000 → `FU_TOO_MANY_FILES`）；结果表 应用名/PID/进程类型（RM_APP_TYPE 中文映射）+ 打开文件位置/复制 PID/逐项 `NPopconfirm` 确认后 `taskkill /PID /T /F` 数组传参，拒绝 PID≤0、0–4 系统进程、自身/父进程、会话 0（`ProcessIdToSessionId`，`FU_KILL_FORBIDDEN`），成功标记「已结束」并自动重查；错误码 `FU_*` 7 个，三态齐备（空引导 / 加载可取消 / 报错码 + 重试）。新增依赖 `koffi 3.3.8`（MIT、win32-x64 预编译，plan §1.1 已登记）；`apps/desktop` dependencies 声明 koffi（externalizeDepsPlugin 外置）+ `electron-builder.yml` asarUnpack `koffi`/`@koromix` 原生模块。单测 59 例全绿（结构体偏移 / 枚举上限 / 拒绝矩阵 / 错误映射，file-scanner 各 glob 覆盖率 ≥80%），`pnpm gate` 全绿，file-scanner renderer chunk **30.5KB gzip**（<200KB 基线），e2e 新增 5 例（真实 RM 持锁检出 / 目录枚举 / 结束外部持锁进程后重查未占用 / `FU_*` 拒绝矩阵 / UI 空态）。
+
 ## [0.1.2] - 2026-11-26
 
 ### Changed
