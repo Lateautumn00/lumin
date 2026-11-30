@@ -1,10 +1,11 @@
 /**
- * @file file-scanner（文件扫描：校验 / 重复 / 对比 / 重命名 / 清理 / 磁盘 / 压缩包）e2e 冒烟：真实 Electron + 真实磁盘
+ * @file file-scanner（文件扫描：校验 / 重复 / 对比 / 重命名 / 清理 / 磁盘 / 压缩包 / 占用查询）e2e 冒烟：真实 Electron + 真实磁盘
  * @author cuilanchao
- * @date 2026-11-25
- * @description M71 / M75 / M81 合并后的单入口冒烟：页面与页签加载、哈希四算法与期望值比对、
+ * @date 2026-11-30
+ * @description M71 / M75 / M81 / M86 合并后的单入口冒烟：页面与页签加载、哈希四算法与期望值比对、
  *              重复文件递归分组与 UI 勾选、目录对比配对/内容比较/筛选、结构化错误码、
- *              任务取消、3 任务并发、断电恢复（强杀重启）、ZIP 打包解压与 zip slip 防护。
+ *              任务取消、3 任务并发、断电恢复（强杀重启）、ZIP 打包解压与 zip slip 防护、
+ *              M86 占用查询（真实 Restart Manager：持锁检出、目录枚举、结束外部持锁进程、FU_* 拒绝矩阵）。
  *              注意：临时目录名必须 ASCII（本机 Node fs 对非 ASCII 目录名会硬崩），文件名保留中文。
  */
 import fs from 'node:fs'
@@ -12,7 +13,7 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
 import { clickSidebarTool } from './sidebar'
 import type { LuminBridge } from '@lumin/plugin-api'
@@ -106,7 +107,7 @@ function touch(root: string, rel: string, mtimeMs: number): void {
 }
 
 /** 页签名 */
-type TabName = '文件校验' | '重复文件' | '目录对比' | '压缩包'
+type TabName = '文件校验' | '重复文件' | '目录对比' | '压缩包' | '占用查询'
 
 /** 切换页签（Naive UI 的 tab 节点没有 role=tab，按 .n-tabs-tab 文本定位） */
 async function switchTab(page: Page, name: TabName): Promise<void> {
@@ -200,6 +201,42 @@ async function runTaskOutcome<T>(
     { channel, payload }
   )
   return outcome as { hasProgress: boolean; result?: T; errorCode?: string }
+}
+
+/** 同步 invoke（M86 unlock 两通道为短任务单 invoke）：返回结果或结构化错误码/细节 */
+async function invokeOutcome<T>(
+  page: Page,
+  channel: string,
+  payload: unknown
+): Promise<{ result?: T; errorCode?: string; detail?: string }> {
+  const outcome = await page.evaluate(
+    (args: { channel: string; payload: unknown }) =>
+      window.lumin
+        .invoke<unknown>(args.channel, args.payload)
+        .then((value) => ({ result: value }))
+        .catch((err: unknown) => {
+          const structured = err as { code?: string; detail?: string }
+          return { errorCode: structured.code, detail: structured.detail }
+        }),
+    { channel, payload }
+  )
+  return outcome as { result?: T; errorCode?: string; detail?: string }
+}
+
+/** 轮询同步 invoke 直到条件满足（RM/进程退出有毫秒级延迟），超时返回最后一次结果 */
+async function invokeUntil<T>(
+  page: Page,
+  channel: string,
+  payload: unknown,
+  done: (outcome: { result?: T; errorCode?: string; detail?: string }) => boolean,
+  tries = 10
+): Promise<{ result?: T; errorCode?: string; detail?: string }> {
+  let outcome = await invokeOutcome<T>(page, channel, payload)
+  for (let attempt = 1; attempt < tries && !done(outcome); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    outcome = await invokeOutcome<T>(page, channel, payload)
+  }
+  return outcome
 }
 
 /** 手工构造 stored（无压缩）zip，用于注入 zip slip 条目 */
@@ -420,7 +457,10 @@ test.describe('file-scanner（文件扫描）冒烟', () => {
       const sha512Checkbox = page.locator('.n-checkbox', { hasText: 'SHA-512' }).first()
       await expect(sha512Checkbox).toHaveClass(/n-checkbox--checked/)
 
-      await page.locator('input[type=file]').setInputFiles(target)
+      // 多页签常驻挂载（display-directive="show"）：按 HashTab DropZone 的 aria-label 定位输入框（M86 起占用查询页签也有 input[type=file]）
+      await page
+        .locator('[aria-label="拖拽文件到此处，或点击选择（可多选）"] input[type=file]')
+        .setInputFiles(target)
       await expect(page.getByText('已选 1 / 200 个文件')).toBeVisible()
       await page.getByRole('button', { name: '开始校验' }).click()
 
@@ -998,6 +1038,191 @@ test.describe('file-scanner（文件扫描）冒烟', () => {
       })
       expect(failed.errorCode).toBe('ZP_ARCHIVE_INVALID')
     } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+      await app.close()
+    }
+  })
+
+  // —— M86 占用查询与解除（plan Q85 / §4.86，spec §9） ——
+
+  test('M86 占用查询 UI：页签空态引导 + 未锁定文件查询不报错', async () => {
+    const root = freshDir('lumin-fs-e2e-unlock-ui')
+    const free = path.join(root, '自由文件.txt')
+    fs.writeFileSync(free, 'free')
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      await openTool(page, '占用查询')
+      await expect(page.getByText('查询哪些进程正在占用文件或文件夹', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '选择文件夹' })).toBeVisible()
+      await expect(page.getByRole('button', { name: /拖拽文件或文件夹到此处/ })).toBeVisible()
+
+      const outcome = await invokeOutcome<{
+        kind: string
+        scanned: number
+        processes: unknown[]
+      }>(page, 'file-scanner:unlock-query', { path: free })
+      expect(outcome.errorCode).toBeUndefined()
+      expect(outcome.result).toMatchObject({ kind: 'file', scanned: 1 })
+      expect(outcome.result?.processes).toEqual([])
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+      await app.close()
+    }
+  })
+
+  test('M86 占用查询：独占文件查出持有进程 PID（spec §9.5-1）', async () => {
+    const root = freshDir('lumin-fs-e2e-unlock-lock')
+    const locked = path.join(root, '被锁文件.txt')
+    fs.writeFileSync(locked, 'lock me')
+    const handle = fs.openSync(locked, 'r+')
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      const outcome = await invokeUntil<{
+        processes: { pid: number; name: string; appType: number }[]
+      }>(
+        page,
+        'file-scanner:unlock-query',
+        { path: locked },
+        (value) => (value.result?.processes ?? []).some((row) => row.pid === process.pid)
+      )
+      expect(outcome.errorCode).toBeUndefined()
+      const row = (outcome.result?.processes ?? []).find((item) => item.pid === process.pid)
+      expect(row).toBeDefined()
+      expect(row?.pid).toBeGreaterThan(0)
+      expect(typeof row?.name).toBe('string')
+      expect(row?.appType).toBeGreaterThanOrEqual(0)
+    } finally {
+      fs.closeSync(handle)
+      fs.rmSync(root, { recursive: true, force: true })
+      await app.close()
+    }
+  })
+
+  test('M86 目录场景：内部持锁文件检出 + 超 1,000 上限（spec §9.5-2）', async () => {
+    const root = freshDir('lumin-fs-e2e-unlock-dir')
+    const dir = path.join(root, '占用目录')
+    fs.mkdirSync(dir)
+    const inner = path.join(dir, '内部文件.txt')
+    fs.writeFileSync(inner, 'x')
+    const handle = fs.openSync(inner, 'r+')
+    const big = path.join(root, '大目录')
+    fs.mkdirSync(big)
+    for (let index = 0; index <= 1000; index += 1) {
+      fs.writeFileSync(path.join(big, `f${index}.txt`), '')
+    }
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      const dirOutcome = await invokeUntil<{
+        kind: string
+        scanned: number
+        processes: { pid: number }[]
+      }>(
+        page,
+        'file-scanner:unlock-query',
+        { path: dir },
+        (value) => (value.result?.processes ?? []).some((row) => row.pid === process.pid)
+      )
+      expect(dirOutcome.errorCode).toBeUndefined()
+      expect(dirOutcome.result).toMatchObject({ kind: 'dir', scanned: 1 })
+      expect((dirOutcome.result?.processes ?? []).map((row) => row.pid)).toContain(process.pid)
+
+      const bigOutcome = await invokeOutcome(page, 'file-scanner:unlock-query', { path: big })
+      expect(bigOutcome.errorCode).toBe('FU_TOO_MANY_FILES')
+    } finally {
+      fs.closeSync(handle)
+      fs.rmSync(root, { recursive: true, force: true })
+      await app.close()
+    }
+  })
+
+  test('M86 结束进程与路径错误码：拒绝矩阵 + UNC / 不存在（spec §9.5-3/4）', async () => {
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      // Playwright 启动链：app.process() 为主进程的父级启动器，真实主进程 pid 由 app.evaluate 取得
+      const launcherPid = app.process().pid
+      const mainInfo = await app.evaluate(() => ({ pid: process.pid, ppid: process.ppid }))
+      expect(mainInfo.ppid).toBe(launcherPid)
+      // PID 非法 / 系统关键进程（0–4）
+      expect(
+        (await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: 0 })).errorCode
+      ).toBe('FU_KILL_FORBIDDEN')
+      expect(
+        (await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: 4 })).errorCode
+      ).toBe('FU_KILL_FORBIDDEN')
+      // 主进程自身 → own
+      const own = await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: mainInfo.pid })
+      expect(own.errorCode).toBe('FU_KILL_FORBIDDEN')
+      expect(own.detail).toBe('own')
+      // 启动器（主进程父进程）→ parent
+      const parent = await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: launcherPid })
+      expect(parent.errorCode).toBe('FU_KILL_FORBIDDEN')
+      expect(parent.detail).toBe('parent')
+      // 非整数 PID → zod 拒绝
+      expect(
+        (await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: 1.5 })).errorCode
+      ).toBe('FU_INVALID_PAYLOAD')
+      // UNC 路径
+      expect(
+        (
+          await invokeOutcome(page, 'file-scanner:unlock-query', {
+            path: '\\\\server\\share\\文件.txt'
+          })
+        ).errorCode
+      ).toBe('FU_PATH_UNSUPPORTED')
+      // 不存在路径
+      const missing = await invokeOutcome(page, 'file-scanner:unlock-query', {
+        path: path.join(os.tmpdir(), `lumin-nope-${Date.now()}.txt`)
+      })
+      expect(missing.errorCode).toBe('FU_PATH_NOT_FOUND')
+    } finally {
+      await app.close()
+    }
+  })
+
+  test('M86 结束进程：外部持锁 PowerShell 被结束 → 重新查询未占用（spec §9.5-3）', async () => {
+    const root = freshDir('lumin-fs-e2e-unlock-kill')
+    const held = path.join(root, '持锁文件.txt')
+    fs.writeFileSync(held, 'held')
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$f=[System.IO.File]::Open('${held}','Open','ReadWrite','None'); Start-Sleep -Seconds 120`
+      ],
+      { stdio: 'ignore', windowsHide: true }
+    )
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      // 轮询直到 Restart Manager 检出持锁进程
+      const first = await invokeUntil<{ processes: { pid: number }[] }>(
+        page,
+        'file-scanner:unlock-query',
+        { path: held },
+        (value) => (value.result?.processes ?? []).some((row) => row.pid === child.pid)
+      )
+      expect((first.result?.processes ?? []).map((row) => row.pid)).toContain(child.pid)
+
+      const killed = await invokeOutcome(page, 'file-scanner:unlock-kill', { pid: child.pid ?? -1 })
+      expect(killed.errorCode).toBeUndefined()
+      expect(killed.result).toEqual({ ok: true })
+
+      // 结束后重新查询：持锁进程消失（spec L2 后置）
+      const second = await invokeUntil<{ processes: unknown[] }>(
+        page,
+        'file-scanner:unlock-query',
+        { path: held },
+        (value) => (value.result?.processes ?? []).length === 0
+      )
+      expect(second.result?.processes).toEqual([])
+    } finally {
+      child.kill()
       fs.rmSync(root, { recursive: true, force: true })
       await app.close()
     }
