@@ -1,17 +1,18 @@
 # 自动更新源（generic provider，客户端读取本文件）
-# v0.1.2：条目取自 pnpm dist 产物（sha512 / size 为真实值），
+# v0.1.3：条目取自 pnpm dist 产物（sha512 / size 为真实值），
 # 下载地址使用 Release 资产绝对地址（generic provider 以本文件所在目录为 base，资产不在同目录时必须写绝对地址）。
 #
-# v0.1.2 变化：新增 512×512 应用图标（win.icon），安装包/便携包/exe 不再是 Electron 默认图标。
+# v0.1.3 变化：新增 M86 文件/文件夹占用查询（file-scanner 第 8 页签，koffi FFI 调 Restart Manager）；
+# 死代码清理与日志格式统一；cross-spawn 升至 7.1.2 修复 Windows 命令注入 critical 漏洞。
 #
 # Q84 双源发布：同一份 latest.yml 与安装包同时上传 GitHub Release 与 Gitee Release；
 # 客户端固定读取 electron-builder.yml 里 publish.url 指向的一份 feed（当前为 Gitee），
 # 另一处仅作下载备用源，两处版本与 SHA256 必须一致。
-version: 0.1.2
+version: 0.1.3
 files:
-  - url: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.2/Lumin-0.1.2-win-x64-setup.exe
-    sha512: uXA0q6fULeYp8VXFvxd3lhnLKU9bweckHEuDCRHrTBIAt55Be198UA2qdK2dMf/EUEeElbVEYZ1w42bsadUREQ==
-    size: 197311353
-path: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.2/Lumin-0.1.2-win-x64-setup.exe
-sha512: uXA0q6fULeYp8VXFvxd3lhnLKU9bweckHEuDCRHrTBIAt55Be198UA2qdK2dMf/EUEeElbVEYZ1w42bsadUREQ==
-releaseDate: '2026-11-26T04:18:53.124Z'
+  - url: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.3/Lumin-0.1.3-win-x64-setup.exe
+    sha512: pw28MBiFmVn4A3r2f/x6jDKgSnc5he/bGHRaUe/ktbW3pUMETceFo6nf3Dcdc6YIT+fbuWR5Ny3SPsf/nO17Wg==
+    size: 197765283
+path: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.3/Lumin-0.1.3-win-x64-setup.exe
+sha512: pw28MBiFmVn4A3r2f/x6jDKgSnc5he/bGHRaUe/ktbW3pUMETceFo6nf3Dcdc6YIT+fbuWR5Ny3SPsf/nO17Wg==
+releaseDate: '2026-12-01T08:21:53.374Z'

@@ -4,6 +4,10 @@ packages:
   - 'packages/tools/*'
 
 saveExact: true
+overrides:
+  # GHSA-ghv9-86vm-4v8m：cross-spawn <7.1.0 在 Windows 批处理子进程存在命令注入
+  # （经 electron-builder 传递，2026-12-01 audit 新披露 critical）
+  cross-spawn: 7.1.2
 allowBuilds:
   protobufjs: false
   electron: true
