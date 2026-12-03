@@ -209,4 +209,20 @@ test.describe('IPC 冒烟（R3）', () => {
 
     expect(outcome).toEqual({ code: 'CANCELLED', message: '任务已取消' })
   })
+
+  test('磁力通道注册：非法 URI → MAG_INVALID_URI 结构化错误（不触网）', async () => {
+    // M2 契约冒烟（Q86/M87）：media-convert:magnet-probe 已注册且 zod + parseMagnet 双重校验生效
+    const page = await app.firstWindow()
+    const result = await page.evaluate(() =>
+      window.lumin
+        .invoke('media-convert:magnet-probe', { uri: 'not-a-magnet' })
+        .then(() => ({ ok: true as const }))
+        .catch((err: unknown) => ({
+          ok: false as const,
+          code: (err as { code?: string }).code,
+          message: (err as { message?: string }).message
+        }))
+    )
+    expect(result).toMatchObject({ ok: false, code: 'MAG_INVALID_URI' })
+  })
 })
