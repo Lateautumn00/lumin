@@ -2,8 +2,9 @@
  * @file 磁力功能主进程注册（Q86/M87 方案 §5.1 M-D：三段式任务桥）
  * @author cuilanchao
  * @date 2026-12-03
- * @description `magnet-probe`（sync，30s metadata 超时）与 `magnet-start`（task，进度 2Hz 节流、
- *              取消 = signal → 引擎释放 torrent，队列统一终态 CANCELLED）。
+ * @description `magnet-probe`（sync，30s metadata 超时）、`magnet-start`（task，进度 2Hz 节流、
+ *              取消 = signal → 引擎释放 torrent，队列统一终态 CANCELLED）与 M3 的
+ *              `magnet-play` / `magnet-release`（sync 播放会话，出流经壳 lumin-media://magnet/）。
  *              通道经根 node.ts 裸 action 注册为 `media-convert:magnet-*`（不加 download- 前缀，
  *              与方案 §4.87 契约一致）；deps 可注入便于单测（download/node.ts 同口径）。
  */
@@ -15,14 +16,23 @@ import type { MainPluginContext, RegisterMain } from '@lumin/plugin-api'
 import { parseMagnet } from './parse'
 import { magnetError } from './errors'
 import {
+  magnetPlayPayloadSchema,
+  magnetPlayResultSchema,
   magnetProbePayloadSchema,
   magnetProbeResultSchema,
+  magnetReleasePayloadSchema,
+  magnetReleaseResultSchema,
   magnetStartPayloadSchema,
   magnetStartResultSchema,
+  type MagnetPlayPayload,
+  type MagnetPlayResult,
+  type MagnetReleasePayload,
+  type MagnetReleaseResult,
   type MagnetStartPayload,
   type MagnetStartResult
 } from './schema'
 import type { MagnetEngineFactory, MagnetProgress } from './engine'
+import { createMagnetStream, MAGNET_MEDIA_HOST } from './stream'
 import { createWebTorrentEngine } from './webtorrent-engine'
 
 /** metadata 获取超时（方案 §6 M1/G1 同口径：30s） */
@@ -52,6 +62,20 @@ function formatSpeed(bytesPerSecond: number): string {
  * @param deps 可注入依赖
  */
 export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): void {
+  // —— 播放会话注册表（M3 路径 B）：出流 resolver 经壳协议按 host='magnet' 分发 ——
+  const stream = createMagnetStream({ engineFactory: deps.engineFactory })
+  ctx.registerMediaSource?.(MAGNET_MEDIA_HOST, stream.resolver)
+
+  /** 下载/播放落盘目录落盘（start 与 play 共用默认目录；不可写 → MAG_STREAM_ERROR 带 errno） */
+  const ensureDownloadDir = (downloadDir: string): void => {
+    try {
+      mkdirSync(downloadDir, { recursive: true })
+    } catch (err) {
+      // 方案 §4.87 固定 5 错误码，目录不可写并入 MAG_STREAM_ERROR（detail 带 errno）
+      throw magnetError('MAG_STREAM_ERROR', err instanceof Error ? err.message : String(err))
+    }
+  }
+
   // —— magnet-probe（sync）：解析校验 → 拉元数据（30s 超时）→ 立即释放，不产生下载 ——
   ctx.registerIpc('magnet-probe', async ({ payload }) => {
     const parsed = magnetProbePayloadSchema.safeParse(payload)
@@ -69,12 +93,7 @@ export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): vo
     if (!parsed.success) throw magnetError('MAG_INVALID_URI')
     if (parseMagnet(parsed.data.uri) === null) throw magnetError('MAG_INVALID_URI')
     const downloadDir = parsed.data.downloadDir ?? join(ctx.paths.userData, 'magnet')
-    try {
-      mkdirSync(downloadDir, { recursive: true })
-    } catch (err) {
-      // 方案 §4.87 固定 5 错误码，目录不可写并入 MAG_STREAM_ERROR（detail 带 errno）
-      throw magnetError('MAG_STREAM_ERROR', err instanceof Error ? err.message : String(err))
-    }
+    ensureDownloadDir(downloadDir)
 
     const engine = deps.engineFactory()
     let lastEmitAt = 0
@@ -125,6 +144,39 @@ export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): vo
       throw err
     }
   })
+
+  // —— magnet-play（sync）：打开播放会话 → lumin-media://magnet/<token> 可播 URL（M3） ——
+  ctx.registerIpc<MagnetPlayPayload, MagnetPlayResult>('magnet-play', async ({ payload }) => {
+    const parsed = magnetPlayPayloadSchema.safeParse(payload)
+    if (!parsed.success) throw magnetError('MAG_INVALID_URI')
+    if (parseMagnet(parsed.data.uri) === null) throw magnetError('MAG_INVALID_URI')
+    const downloadDir = join(ctx.paths.userData, 'magnet')
+    ensureDownloadDir(downloadDir)
+    try {
+      const opened = await stream.open({
+        uri: parsed.data.uri,
+        fileIndex: parsed.data.fileIndex,
+        downloadDir,
+        timeoutMs: METADATA_TIMEOUT_MS
+      })
+      return magnetPlayResultSchema.parse(opened)
+    } catch (err) {
+      // 兜底：非结构化异常包 MAG_STREAM_ERROR；结构化错误（MAG_*）原样透传
+      if (isStructuredError(err)) throw err
+      if (err instanceof Error) throw magnetError('MAG_STREAM_ERROR', tail(err.message))
+      throw err
+    }
+  })
+
+  // —— magnet-release（sync）：释放播放会话（幂等；未知 token → released:false，不抛错） ——
+  ctx.registerIpc<MagnetReleasePayload, MagnetReleaseResult>(
+    'magnet-release',
+    async ({ payload }) => {
+      const parsed = magnetReleasePayloadSchema.safeParse(payload)
+      if (!parsed.success) return magnetReleaseResultSchema.parse({ released: false })
+      return magnetReleaseResultSchema.parse({ released: stream.release(parsed.data.token) })
+    }
+  )
 
   ctx.log.info('media-convert magnet registered')
 }

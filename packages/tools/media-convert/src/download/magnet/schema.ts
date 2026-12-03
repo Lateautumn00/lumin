@@ -46,3 +46,32 @@ export const magnetStartResultSchema = z.object({
   outputPath: z.string().min(1)
 })
 export type MagnetStartResult = z.infer<typeof magnetStartResultSchema>
+
+/** `media-convert:magnet-play` 入参（M3：打开播放会话；downloadDir 固定默认不入参） */
+export const magnetPlayPayloadSchema = z.object({
+  uri: magnetUriSchema,
+  /** torrent 内文件下标（与 probe 返回 files 保序一致） */
+  fileIndex: z.number().int().nonnegative().max(65_535)
+})
+export type MagnetPlayPayload = z.infer<typeof magnetPlayPayloadSchema>
+
+/** magnet-play 返回（可直接挂 <video> 的协议 URL + 会话 token） */
+export const magnetPlayResultSchema = z.object({
+  token: z.string().min(1).max(128),
+  url: z.string().min(1),
+  name: z.string().min(1),
+  size: z.number().int().positive(),
+  mime: z.string().min(1)
+})
+export type MagnetPlayResult = z.infer<typeof magnetPlayResultSchema>
+
+/** `media-convert:magnet-release` 入参（幂等；未知 token → released:false） */
+export const magnetReleasePayloadSchema = z.object({
+  token: z.string().min(1).max(128)
+})
+export type MagnetReleasePayload = z.infer<typeof magnetReleasePayloadSchema>
+
+export const magnetReleaseResultSchema = z.object({
+  released: z.boolean()
+})
+export type MagnetReleaseResult = z.infer<typeof magnetReleaseResultSchema>

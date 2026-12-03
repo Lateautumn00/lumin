@@ -71,12 +71,41 @@ export interface MagnetStartOutcome {
   completed: boolean
 }
 
+/** 打开播放会话选项（M3 路径 B，方案 §5.1 M-S） */
+export interface MagnetStreamOptions {
+  /** torrent 内文件下标（与 probe 返回 files 保序一致） */
+  fileIndex: number
+  /** 下载落盘目录（与 start 共用，边下边播产物持续写入） */
+  downloadDir: string
+  /** ready 等待超时（毫秒），超时 → MAG_METADATA_TIMEOUT */
+  timeoutMs: number
+}
+
+/** 播放会话读取句柄（会话有效期内 torrent 不被销毁） */
+export interface MagnetStreamHandle {
+  infoHash: string
+  /** 文件名（展示用） */
+  name: string
+  /** torrent 内相对路径 */
+  path: string
+  /** 字节数（>0，协议 Content-Length 口径） */
+  length: number
+  /** MIME（引擎按扩展名推断，未知为 application/octet-stream） */
+  type: string
+  /** 文件内字节闭区间读取；未下载区段按 piece 阻塞等待（webtorrent FileIterator 语义） */
+  createStream(start: number, end: number): ReadableStream<Uint8Array>
+  /** 释放会话（幂等；引用归零销毁 torrent） */
+  release(): void
+}
+
 /** 引擎实例（一次 probe/start 的会话视角；实现内部可共享底层 client） */
 export interface MagnetEngine {
   /** 获取元数据后即释放（不产生下载） */
   probe(uri: string, options: MagnetProbeOptions): Promise<MagnetMetadata>
   /** 下载至 done；abort 后释放 torrent 并 resolve completed:false */
   start(uri: string, options: MagnetStartOptions): Promise<MagnetStartOutcome>
+  /** 打开播放会话：确保 torrent ready 并返回按偏移读取句柄 */
+  openStream(uri: string, options: MagnetStreamOptions): Promise<MagnetStreamHandle>
 }
 
 /** 引擎工厂（node.ts 注入，单测替换为假件） */

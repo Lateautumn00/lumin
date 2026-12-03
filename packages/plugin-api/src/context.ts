@@ -33,6 +33,12 @@ export interface ToolLogger {
   error(message: string, ...meta: unknown[]): void
 }
 
+/**
+ * 壳级媒体源解析器：lumin-media://<host>/<token> → 流式响应。
+ * 壳协议层按 host 分发到工具注册的 resolver，Range/206/416 语义由工具实现（AGENTS §2.4 契约唯一入口）
+ */
+export type MediaSourceResolver = (token: string, request: Request) => Promise<Response>
+
 /** 工具可用的应用目录（由壳注入，工具不得自行猜测 userData/temp 位置） */
 export interface ToolPaths {
   /** 系统临时目录（长任务工作区、独立 profile 建于此） */
@@ -65,6 +71,12 @@ export interface MainPluginContext {
   readonly paths: ToolPaths
   /** 加密存储（可选：壳未提供时工具禁用相关功能） */
   readonly secure?: SecureStorage
+  /**
+   * 注册壳级媒体源 host（lumin-media://<host>/<token> → resolver）。
+   * 壳保留 `local`；重复/非法 host 抛错并随工具装载失败暴露。
+   * 可选（secure? 同口径）：壳未提供时工具禁用该能力
+   */
+  registerMediaSource?(host: string, resolver: MediaSourceResolver): void
 }
 
 export type RegisterMain = (ctx: MainPluginContext) => void | Promise<void>

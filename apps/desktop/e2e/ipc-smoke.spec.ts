@@ -225,4 +225,27 @@ test.describe('IPC 冒烟（R3）', () => {
     )
     expect(result).toMatchObject({ ok: false, code: 'MAG_INVALID_URI' })
   })
+
+  test('磁力播放会话：magnet-play 非法 URI / magnet-release 未知 token（M3 契约冒烟，不触网）', async () => {
+    // M3（Q86/M87 方案 §4.16）：magnet-play 双重校验；magnet-release 幂等未知 token → released:false
+    const page = await app.firstWindow()
+    const playResult = await page.evaluate(() =>
+      window.lumin
+        .invoke('media-convert:magnet-play', { uri: 'not-a-magnet', fileIndex: 0 })
+        .then(() => ({ ok: true as const }))
+        .catch((err: unknown) => ({
+          ok: false as const,
+          code: (err as { code?: string }).code,
+          message: (err as { message?: string }).message
+        }))
+    )
+    expect(playResult).toMatchObject({ ok: false, code: 'MAG_INVALID_URI' })
+
+    const releaseResult = await page.evaluate(() =>
+      window.lumin.invoke<{ released: boolean }>('media-convert:magnet-release', {
+        token: 'no-such-token'
+      })
+    )
+    expect(releaseResult).toEqual({ released: false })
+  })
 })

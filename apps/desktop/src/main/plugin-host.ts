@@ -1,6 +1,7 @@
 import type {
   IpcHandler,
   MainPluginContext,
+  MediaSourceResolver,
   RegisterMain,
   SecureStorage,
   TaskHandler,
@@ -26,6 +27,8 @@ export interface LoadToolsDeps {
   paths: ToolPaths
   /** 壳级加密存储（electron safeStorage；缺省时工具需自行禁用相关功能） */
   secure?: SecureStorage
+  /** 壳级媒体源注册（media-protocol 转发；缺省时工具 registerMediaSource 不可用） */
+  registerMediaSource?: (host: string, resolver: MediaSourceResolver) => void
 }
 
 export interface LoadToolsResult {
@@ -82,7 +85,10 @@ export async function loadTools(
         settings: deps.createSettings(manifest.id),
         log: deps.createLogger(manifest.id),
         paths: deps.paths,
-        ...(deps.secure !== undefined ? { secure: deps.secure } : {})
+        ...(deps.secure !== undefined ? { secure: deps.secure } : {}),
+        ...(deps.registerMediaSource !== undefined
+          ? { registerMediaSource: deps.registerMediaSource }
+          : {})
       }
       await reg.registerMain(ctx)
       loaded.push(manifest)

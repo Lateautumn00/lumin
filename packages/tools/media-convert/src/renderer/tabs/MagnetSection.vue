@@ -1,0 +1,280 @@
+<script setup lang="ts">
+// 媒体工具箱 - 磁力链接分区（M3 M-U 三态：空态/加载可取消/报错；Q86/M87 方案 §5.1 M-U）
+// 作者：cuilanchao · 修改时间：2026-12-03
+// 模式由 DownloadTab 懒挂载；[播放] 经 emit 交 ToolView 切播放页签（lumin-media://magnet/ 出流）
+import { computed, onUnmounted, ref } from 'vue'
+import { NButton, NEmpty, NInput, NSpace, NTag, NText } from 'naive-ui'
+import { Download, Play, RotateCcw, Sparkles } from '@lucide/vue'
+import { toStructuredError, type StructuredError, type TaskEvent } from '@lumin/shared'
+import TaskProgress from '@lumin/ui/TaskProgress.vue'
+import { play, probe, start } from '../clients/magnet'
+import type { MagnetPlayResult, MagnetProbeResult } from '../../download/magnet/schema'
+
+/** 示例磁力（Sintel CC-BY 自由影片，infohash 经 M1 PoC 实测；M-U 空态示例） */
+const SAMPLE_MAGNET =
+  'magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce'
+
+const emit = defineEmits<{ play: [result: MagnetPlayResult] }>()
+
+const uri = ref('')
+const phase = ref<'idle' | 'probing' | 'ready' | 'running'>('idle')
+const probeResult = ref<MagnetProbeResult | null>(null)
+const progress = ref<{ current: number; total?: number; message?: string } | null>(null)
+const error = ref<StructuredError | null>(null)
+const errorDetail = ref('')
+
+let unsubscribe: (() => void) | null = null
+let currentTaskId = ''
+
+/** 空态判定：无结果、无错误、非加载 */
+const isEmpty = computed(
+  () => phase.value === 'idle' && probeResult.value === null && error.value === null
+)
+const inputDisabled = computed(() => phase.value === 'probing' || phase.value === 'running')
+
+function detach(): void {
+  if (unsubscribe) {
+    unsubscribe()
+    unsubscribe = null
+  }
+  currentTaskId = ''
+}
+
+function clearError(): void {
+  error.value = null
+  errorDetail.value = ''
+}
+
+function showError(err: unknown): void {
+  const structured = toStructuredError(err)
+  error.value = structured
+  errorDetail.value = structured.detail ?? ''
+  if (phase.value === 'probing') phase.value = 'idle'
+  if (phase.value === 'running') {
+    phase.value = probeResult.value !== null ? 'ready' : 'idle'
+    progress.value = null
+    detach()
+  }
+}
+
+/** 体积人性化（文件列表/信息卡展示） */
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+/** 可播放判定：引擎按扩展名推断的 video/* 或 audio/* 且非空文件 */
+function isPlayable(file: MagnetProbeResult['files'][number]): boolean {
+  return file.length > 0 && (file.type.startsWith('video/') || file.type.startsWith('audio/'))
+}
+
+async function runProbe(): Promise<void> {
+  clearError()
+  const target = uri.value.trim()
+  if (target === '') return
+  probeResult.value = null
+  phase.value = 'probing'
+  try {
+    probeResult.value = await probe({ uri: target })
+    phase.value = 'ready'
+  } catch (err) {
+    showError(err)
+  }
+}
+
+function onEvent(event: TaskEvent): void {
+  if (event.taskId !== currentTaskId) return
+  if (event.kind === 'progress') {
+    progress.value = { current: event.current, total: event.total, message: event.message }
+    return
+  }
+  if (event.kind === 'log') return
+  detach()
+  progress.value = null
+  if (event.kind === 'done' || event.error.code === 'CANCELLED') {
+    // 完成/取消：保留文件列表回 ready（R4：取消后无残留）
+    phase.value = 'ready'
+  } else {
+    phase.value = probeResult.value !== null ? 'ready' : 'idle'
+    error.value = event.error
+    errorDetail.value = event.error.detail ?? ''
+  }
+}
+
+async function runDownload(): Promise<void> {
+  clearError()
+  phase.value = 'running'
+  progress.value = { current: 0, message: '提交任务…' }
+  try {
+    const { taskId } = await start({ uri: uri.value.trim() })
+    currentTaskId = taskId
+    unsubscribe = window.lumin.onTaskEvent(onEvent)
+  } catch (err) {
+    showError(err)
+  }
+}
+
+async function cancelTask(): Promise<void> {
+  if (currentTaskId === '') return
+  try {
+    await window.lumin.invoke('lumin:task:cancel', { taskId: currentTaskId })
+  } catch (err) {
+    showError(err)
+  }
+}
+
+/** 打开播放会话 → emit 交上层切播放页签 */
+async function runPlay(fileIndex: number): Promise<void> {
+  clearError()
+  try {
+    const result = await play({ uri: uri.value.trim(), fileIndex })
+    emit('play', result)
+  } catch (err) {
+    showError(err)
+  }
+}
+
+function retry(): void {
+  void runProbe()
+}
+
+/** 空态示例：回填 Sintel 磁力并直接探测 */
+function fillSample(): void {
+  uri.value = SAMPLE_MAGNET
+  void runProbe()
+}
+
+/** 拖放磁力文本（M-U 拖拽）：命中即回填探测，未命中进报错态 */
+function onDrop(event: DragEvent): void {
+  const text = event.dataTransfer?.getData('text/plain') ?? ''
+  const match = /magnet:\?[^\s"'<>]+/i.exec(text)
+  if (match === null) {
+    clearError()
+    error.value = { code: 'MAG_INVALID_URI', message: '拖入内容不是有效的磁力链接' }
+    errorDetail.value = text.slice(0, 200)
+    return
+  }
+  uri.value = match[0]
+  void runProbe()
+}
+
+onUnmounted(detach)
+</script>
+
+<template>
+  <div class="flex flex-col gap-4" data-testid="magnet-section">
+    <!-- 输入区（空态主体操作） -->
+    <div class="flex flex-col gap-2">
+      <NInput
+        v-model:value="uri"
+        placeholder="magnet:?xt=urn:btih:…"
+        :disabled="inputDisabled"
+        @keydown.enter="runProbe"
+      />
+      <NSpace>
+        <NButton
+          :loading="phase === 'probing'"
+          :disabled="uri.trim() === '' || inputDisabled"
+          @click="runProbe"
+        >
+          获取信息
+        </NButton>
+        <NButton quaternary :disabled="inputDisabled" @click="fillSample">
+          <Sparkles class="mr-1 h-3.5 w-3.5" />示例
+        </NButton>
+      </NSpace>
+    </div>
+
+    <!-- 拖放区（M-U 拖拽入口） -->
+    <div
+      class="rounded-[var(--lumin-radius-md)] border border-dashed border-[var(--lumin-color-border, #e0e0e6)] px-4 py-6 text-center text-xs text-[var(--lumin-color-text-secondary)]"
+      @dragover.prevent
+      @drop.prevent="onDrop"
+    >
+      可将浏览器分享的磁力链接文本拖放到此处
+    </div>
+
+    <!-- 空态：引导 + 无白屏 -->
+    <NEmpty v-if="isEmpty" description="粘贴磁力链接，获取资源信息后播放或下载" />
+
+    <!-- 加载态①：获取元数据（30s 上限，不可取消） -->
+    <TaskProgress
+      v-if="phase === 'probing'"
+      message="正在获取元数据…（最长 30 秒）"
+      :cancellable="false"
+    />
+
+    <!-- 加载态②：下载任务（进度可见 + 可取消） -->
+    <TaskProgress
+      v-else-if="phase === 'running' && progress !== null"
+      :message="progress.message ?? '下载中…'"
+      :current="progress.current"
+      :total="progress.total"
+      cancel-text="取消"
+      @cancel="cancelTask"
+    />
+
+    <!-- ready：信息卡 + 操作 + 文件列表 -->
+    <template v-if="probeResult !== null">
+      <div
+        class="rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] p-3"
+      >
+        <NText class="text-sm font-medium">{{ probeResult.name }}</NText>
+        <NText depth="3" class="mt-1 block text-xs">
+          {{ formatBytes(probeResult.totalLength) }} · {{ probeResult.files.length }} 个文件 ·
+          {{ probeResult.infoHash.slice(0, 8) }}…
+        </NText>
+        <NSpace class="mt-2">
+          <NButton type="primary" size="small" :disabled="inputDisabled" @click="runDownload">
+            <Download class="mr-1 h-3.5 w-3.5" />开始下载
+          </NButton>
+          <NButton size="small" :disabled="inputDisabled" @click="retry">
+            <RotateCcw class="mr-1 h-3.5 w-3.5" />重新探测
+          </NButton>
+        </NSpace>
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div
+          v-for="(file, index) in probeResult.files"
+          :key="file.path"
+          class="flex items-center justify-between rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] px-3 py-1.5"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-sm">{{ file.path }}</div>
+            <div
+              class="mt-0.5 flex items-center gap-2 text-xs text-[var(--lumin-color-text-secondary)]"
+            >
+              <NTag size="tiny" :bordered="false">{{ file.type }}</NTag>
+              <span>{{ formatBytes(file.length) }}</span>
+            </div>
+          </div>
+          <NButton
+            v-if="isPlayable(file)"
+            size="tiny"
+            type="primary"
+            quaternary
+            :disabled="phase === 'probing'"
+            @click="runPlay(index)"
+          >
+            <Play class="mr-1 h-3.5 w-3.5" />播放
+          </NButton>
+        </div>
+      </div>
+    </template>
+
+    <!-- 报错态：结构化错误码 → 中文文案 + 详情 + 重试 -->
+    <div v-if="error !== null" class="flex flex-col gap-1">
+      <NText type="error" class="text-sm">{{ error.message }}</NText>
+      <details v-if="errorDetail !== ''">
+        <summary class="cursor-pointer text-xs text-[var(--lumin-color-text-secondary)]">
+          详情
+        </summary>
+        <NText depth="3" class="block break-all text-xs">{{ errorDetail }}</NText>
+      </details>
+      <NButton size="small" class="w-fit" @click="retry">重试</NButton>
+    </div>
+  </div>
+</template>

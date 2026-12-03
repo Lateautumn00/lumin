@@ -28,6 +28,7 @@ import { formatClock, parseTimecode } from '../media'
 import { canRemux, codecSelectable, type AudioFormat, type VideoContainer } from '../compat'
 import type { VideoStream, AudioStream } from '../schema'
 import type { OutputItem, ProcessFailure, ProcessPayload } from '../schema'
+import type { MagnetPlayResult } from '../download/magnet/schema'
 import DownloadTab from './tabs/DownloadTab.vue'
 import PlayerTab from './tabs/PlayerTab.vue'
 
@@ -100,6 +101,13 @@ const downloadMounted = ref(false)
 watch(tab, (value) => {
   if (value === 'download') downloadMounted.value = true
 })
+
+/** 磁力播放请求（M3 路径 B）：下载页签 [播放] → 切播放页签挂 lumin-media://magnet/ 流 */
+const magnetPlayRequest = ref<MagnetPlayResult | null>(null)
+function onMagnetPlay(result: MagnetPlayResult): void {
+  magnetPlayRequest.value = result
+  tab.value = 'player'
+}
 const transcodeFormat = ref<VideoContainer>('mp4')
 const transcodeMode = ref<'encode' | 'remux'>('encode')
 const transcodeCodec = ref<'h264' | 'h265'>('h264')
@@ -952,10 +960,14 @@ onUnmounted(detach)
       </div>
     </div>
 
-    <!-- 播放页签（v-show 常驻：切走不销毁播放状态） -->
-    <PlayerTab v-show="tab === 'player'" />
+    <!-- 播放页签（v-show 常驻：切走不销毁播放状态；magnet 为磁力会话注入入口） -->
+    <PlayerTab
+      v-show="tab === 'player'"
+      :magnet="magnetPlayRequest"
+      @magnet-consumed="magnetPlayRequest = null"
+    />
 
     <!-- 下载页签（懒挂载：首次切入才实例化，免责弹窗不在打开工具时弹出） -->
-    <DownloadTab v-if="downloadMounted" v-show="tab === 'download'" />
+    <DownloadTab v-if="downloadMounted" v-show="tab === 'download'" @play="onMagnetPlay" />
   </div>
 </template>
