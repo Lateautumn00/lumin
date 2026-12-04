@@ -28,6 +28,8 @@ declare module 'webtorrent' {
   export interface WebTorrentTorrent extends EventEmitter {
     infoHash: string
     name: string
+    /** 下载根目录（M4 D3.3：清理绝对路径 = join(path, file.path)，webtorrent torrent.js:696 同式） */
+    path: string
     length: number
     downloaded: number
     /** 0–1 完成度 */
@@ -59,6 +61,11 @@ declare module 'webtorrent' {
 
   /** 引擎 client（进程内共享单例） */
   export interface WebTorrentClient extends EventEmitter {
+    /**
+     * 上传限速（字节/秒，-1 = 不限）——client 级 ThrottleGroup 统一节流，
+     * 对全部 peer（含后续 add 的 torrent）生效（M4 D2，webtorrent index.js:455）
+     */
+    uploadLimit: number
     add(torrentId: string, opts?: { path?: string; deselect?: boolean }): WebTorrentTorrent
     destroy(cb?: (err?: Error) => void): void
   }

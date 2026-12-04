@@ -23,6 +23,7 @@ import { manifest } from '../../manifest'
 import { registerMagnetWith, METADATA_TIMEOUT_MS, type MagnetDeps } from './node'
 import type {
   MagnetEngine,
+  MagnetEngineOptions,
   MagnetMetadata,
   MagnetProgress,
   MagnetStreamHandle,
@@ -55,6 +56,27 @@ interface Harness {
   mediaSources: Map<string, MediaSourceResolver>
   engine: MagnetEngine
   deps: MagnetDeps
+  /** 引擎工厂入参捕获（M4 D2 uploadLimitBps 注入断言） */
+  factoryOptions: Array<MagnetEngineOptions | undefined>
+  /** settings.get 调用记录（键 + 默认值；M4 D2 断言） */
+  settingsCalls: Array<[key: string, defaultValue: unknown]>
+}
+
+/**
+ * 工具作用域 settings 假实现（M4 D2）：按逻辑键查注入值，缺省回 defaultValue；
+ * 每次调用记录 [key, defaultValue] 供断言（不走 vi.fn——泛型签名会被 Mock 包装降级）
+ */
+function createSettingsGet(values: Record<string, number>): {
+  get: <T>(key: string, defaultValue: T) => Promise<T>
+  calls: Array<[key: string, defaultValue: unknown]>
+} {
+  const calls: Array<[key: string, defaultValue: unknown]> = []
+  const get = async <T>(key: string, defaultValue: T): Promise<T> => {
+    calls.push([key, defaultValue])
+    const hit = Object.hasOwn(values, key) ? values[key] : undefined
+    return (hit === undefined ? defaultValue : hit) as T
+  }
+  return { get, calls }
 }
 
 const roots: string[] = []
@@ -64,15 +86,20 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function createHarness(engine: MagnetEngine): Harness {
+function createHarness(engine: MagnetEngine, settingsValues: Record<string, number> = {}): Harness {
   const root = mkdtempSync(join(tmpdir(), 'lumin-magnet-test-'))
   roots.push(root)
   const ipc = new Map<string, IpcHandler<unknown, unknown>>()
   const tasks = new Map<string, TaskHandler<unknown, unknown>>()
   const mediaSources = new Map<string, MediaSourceResolver>()
+  const factoryOptions: Array<MagnetEngineOptions | undefined> = []
+  const settings = createSettingsGet(settingsValues)
   const now = 1_700_000_000_000
   const deps: MagnetDeps = {
-    engineFactory: () => engine,
+    engineFactory: (options) => {
+      factoryOptions.push(options)
+      return engine
+    },
     now: () => now
   }
   const ctx: MainPluginContext = {
@@ -89,7 +116,7 @@ function createHarness(engine: MagnetEngine): Harness {
       mediaSources.set(host, resolver)
     },
     settings: {
-      get: async <T>(_key: string, defaultValue: T): Promise<T> => defaultValue,
+      get: settings.get,
       set: async (): Promise<void> => undefined
     },
     log: {
@@ -105,7 +132,7 @@ function createHarness(engine: MagnetEngine): Harness {
     }
   }
   registerMagnetWith(ctx, deps)
-  return { ipc, tasks, mediaSources, engine, deps }
+  return { ipc, tasks, mediaSources, engine, deps, factoryOptions, settingsCalls: settings.calls }
 }
 
 function mustGet<K, V>(map: Map<K, V>, key: K): V {
@@ -204,7 +231,10 @@ describe('magnet-probe', () => {
     const harness = createHarness(engine)
     const result = await invokeIpc(harness, 'magnet-probe', { uri: validUri })
     expect(result).toEqual(sampleMetadata)
-    expect(engine.probe).toHaveBeenCalledWith(validUri, { timeoutMs: METADATA_TIMEOUT_MS })
+    expect(engine.probe).toHaveBeenCalledWith(validUri, {
+      timeoutMs: METADATA_TIMEOUT_MS,
+      downloadDir: expect.stringContaining(join('userData', 'magnet'))
+    })
   })
 
   it('引擎 MAG_METADATA_TIMEOUT 结构化错误原样透传', async () => {
@@ -216,6 +246,47 @@ describe('magnet-probe', () => {
     await expect(invokeIpc(harness, 'magnet-probe', { uri: validUri })).rejects.toEqual(
       timeoutError
     )
+  })
+})
+
+describe('M4 合规注入（spec magnet-m4-spec §2）', () => {
+  it('D2：probe 入口读 uploadLimit 设置（缺省 100）并注入引擎工厂 102400 B/s', async () => {
+    const engine = createFakeEngine()
+    const harness = createHarness(engine)
+    await invokeIpc(harness, 'magnet-probe', { uri: validUri })
+    expect(harness.settingsCalls).toContainEqual(['magnet.uploadLimit', 100])
+    const last = harness.factoryOptions[harness.factoryOptions.length - 1]
+    expect(last?.uploadLimitBps).toBe(102_400)
+  })
+
+  it('D2：settings=0 → 注入 0（不限速）；200 → 204800', async () => {
+    const off = createHarness(createFakeEngine(), { 'magnet.uploadLimit': 0 })
+    await invokeIpc(off, 'magnet-probe', { uri: validUri })
+    const offLast = off.factoryOptions[off.factoryOptions.length - 1]
+    expect(offLast?.uploadLimitBps).toBe(0)
+
+    const custom = createHarness(createFakeEngine(), { 'magnet.uploadLimit': 200 })
+    await invokeIpc(custom, 'magnet-probe', { uri: validUri })
+    const customLast = custom.factoryOptions[custom.factoryOptions.length - 1]
+    expect(customLast?.uploadLimitBps).toBe(204_800)
+  })
+
+  it('D2：magnet-start 入口同样 refresh 并注入', async () => {
+    const engine = createFakeEngine()
+    const harness = createHarness(engine, { 'magnet.uploadLimit': 50 })
+    const { error } = await runTask(harness, { uri: validUri })
+    expect(error).toBeUndefined()
+    expect(harness.settingsCalls).toContainEqual(['magnet.uploadLimit', 100])
+    const last = harness.factoryOptions[harness.factoryOptions.length - 1]
+    expect(last?.uploadLimitBps).toBe(51_200)
+  })
+
+  it('D2：magnet-play（stream 工厂路径）同样注入', async () => {
+    const engine = createFakeEngine()
+    const harness = createHarness(engine, { 'magnet.uploadLimit': 250 })
+    await invokeIpc(harness, 'magnet-play', { uri: validUri, fileIndex: 0 })
+    const last = harness.factoryOptions[harness.factoryOptions.length - 1]
+    expect(last?.uploadLimitBps).toBe(256_000)
   })
 })
 

@@ -31,7 +31,7 @@ import {
   type MagnetStartPayload,
   type MagnetStartResult
 } from './schema'
-import type { MagnetEngineFactory, MagnetProgress } from './engine'
+import type { MagnetEngineFactory, MagnetEngineOptions, MagnetProgress } from './engine'
 import { createMagnetStream, MAGNET_MEDIA_HOST } from './stream'
 import { createWebTorrentEngine } from './webtorrent-engine'
 
@@ -40,6 +40,12 @@ export const METADATA_TIMEOUT_MS = 30_000
 
 /** 进度事件节流间隔（≤2Hz，方案 §6 M3 验收） */
 export const PROGRESS_THROTTLE_MS = 500
+
+/** 上传限速 settings 键（M4 D2：R8 定稿默认 100 KB/s，0 = 不限速；完整键 tools.media-convert.magnet.uploadLimit） */
+export const UPLOAD_LIMIT_KEY = 'magnet.uploadLimit'
+
+/** 上传限速缺省（KB/s，D2 R8 定稿） */
+export const DEFAULT_UPLOAD_LIMIT_KBPS = 100
 
 /** 可注入依赖（单测传假引擎） */
 export interface MagnetDeps {
@@ -62,8 +68,23 @@ function formatSpeed(bytesPerSecond: number): string {
  * @param deps 可注入依赖
  */
 export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): void {
+  /** 默认落盘目录（probe/start/play 三处共用） */
+  const defaultDownloadDir = join(ctx.paths.userData, 'magnet')
+
+  // —— M4 D2：上传限速（settings KB/s → 引擎字节/秒；0 = 不限速） ——
+  let uploadLimitBps = DEFAULT_UPLOAD_LIMIT_KBPS * 1024
+  const refreshUploadLimit = async (): Promise<void> => {
+    const kbps = await ctx.settings
+      .get<number>(UPLOAD_LIMIT_KEY, DEFAULT_UPLOAD_LIMIT_KBPS)
+      .catch(() => DEFAULT_UPLOAD_LIMIT_KBPS)
+    uploadLimitBps = Number.isFinite(kbps) && kbps > 0 ? Math.round(kbps * 1024) : 0
+  }
+  /** 引擎工厂（包装注入当前限速；probe/start/play 入口先 refresh 再调用） */
+  const engineFactory = (options?: MagnetEngineOptions): ReturnType<MagnetEngineFactory> =>
+    deps.engineFactory({ ...options, uploadLimitBps })
+
   // —— 播放会话注册表（M3 路径 B）：出流 resolver 经壳协议按 host='magnet' 分发 ——
-  const stream = createMagnetStream({ engineFactory: deps.engineFactory })
+  const stream = createMagnetStream({ engineFactory })
   ctx.registerMediaSource?.(MAGNET_MEDIA_HOST, stream.resolver)
 
   /** 下载/播放落盘目录落盘（start 与 play 共用默认目录；不可写 → MAG_STREAM_ERROR 带 errno） */
@@ -81,9 +102,13 @@ export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): vo
     const parsed = magnetProbePayloadSchema.safeParse(payload)
     if (!parsed.success) throw magnetError('MAG_INVALID_URI')
     if (parseMagnet(parsed.data.uri) === null) throw magnetError('MAG_INVALID_URI')
-    const metadata = await deps
-      .engineFactory()
-      .probe(parsed.data.uri, { timeoutMs: METADATA_TIMEOUT_MS })
+    await refreshUploadLimit()
+    // M4 D3.1：probe 也显式落盘目录（消除 webtorrent 隐式 cwd）
+    ensureDownloadDir(defaultDownloadDir)
+    const metadata = await engineFactory().probe(parsed.data.uri, {
+      timeoutMs: METADATA_TIMEOUT_MS,
+      downloadDir: defaultDownloadDir
+    })
     return magnetProbeResultSchema.parse(metadata)
   })
 
@@ -92,10 +117,11 @@ export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): vo
     const parsed = magnetStartPayloadSchema.safeParse(taskCtx.payload)
     if (!parsed.success) throw magnetError('MAG_INVALID_URI')
     if (parseMagnet(parsed.data.uri) === null) throw magnetError('MAG_INVALID_URI')
-    const downloadDir = parsed.data.downloadDir ?? join(ctx.paths.userData, 'magnet')
+    const downloadDir = parsed.data.downloadDir ?? defaultDownloadDir
     ensureDownloadDir(downloadDir)
+    await refreshUploadLimit()
 
-    const engine = deps.engineFactory()
+    const engine = engineFactory()
     let lastEmitAt = 0
     let metadataInfoHash = ''
     try {
@@ -150,7 +176,8 @@ export function registerMagnetWith(ctx: MainPluginContext, deps: MagnetDeps): vo
     const parsed = magnetPlayPayloadSchema.safeParse(payload)
     if (!parsed.success) throw magnetError('MAG_INVALID_URI')
     if (parseMagnet(parsed.data.uri) === null) throw magnetError('MAG_INVALID_URI')
-    const downloadDir = join(ctx.paths.userData, 'magnet')
+    await refreshUploadLimit()
+    const downloadDir = defaultDownloadDir
     ensureDownloadDir(downloadDir)
     try {
       const opened = await stream.open({

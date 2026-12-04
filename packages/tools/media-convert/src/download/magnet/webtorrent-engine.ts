@@ -13,11 +13,18 @@
  *              全量低优先级 + 读取范围 critical 提权，无后台回填则起播/seek 超阈）；settlePhase
  *              等 ready/done 并对已就绪/已完成短路（加入既有会话不挂死）；openStream 返回按偏移
  *              读取句柄供 lumin-media://magnet/ 出流。
+ *              M4（spec magnet-m4-spec §2）：D2 client.uploadLimit 限速注入（0 = 不限 → -1，
+ *              client 级 ThrottleGroup 覆盖全部 torrent）；D3 everStarted——纯 probe/play 会话
+ *              归零销毁后按 removeFiles 回调清理落盘，start 持有过的保留（用户资产/续传）。
  */
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- 库无内置类型：ambient d.ts 需三斜线拉入各消费方程序（apps/desktop typecheck 可见）
 /// <reference path="./webtorrent.d.ts" />
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import type {
   MagnetEngine,
+  MagnetEngineFactory,
+  MagnetEngineOptions,
   MagnetMetadata,
   MagnetProbeOptions,
   MagnetProgress,
@@ -87,6 +94,18 @@ type MagnetRole = 'probe' | 'download' | 'stream'
 /** linger 默认时长（D3b：归零后保留 torrent，复用已发现 peers，免下次 add 重新发现） */
 const DEFAULT_LINGER_MS = 60_000
 
+/** 上传限速缺省（D2 R8 定稿 100KB/s；node 层 settings `magnet.uploadLimit` 可覆盖，0 = 不限） */
+const DEFAULT_UPLOAD_LIMIT_BPS = 102_400
+
+/** 引擎运行时参数（createEngine 捕获，acquire/清理共用） */
+interface EngineRuntime {
+  lingerMs: number
+  /** 上传限速（字节/秒；0 = 不限 → client 置 -1） */
+  uploadLimitBps: number
+  /** 纯 probe/play 会话销毁后的落盘清理（fire-and-forget，失败静默） */
+  removeFiles: (absolutePaths: string[]) => Promise<void>
+}
+
 interface TorrentEntry {
   torrent: WebTorrentTorrent
   /** 活跃会话总数（归零 → linger 到期 destroy + 移出注册表） */
@@ -97,6 +116,8 @@ interface TorrentEntry {
   fullSelection: boolean
   /** 归零后的 linger destroy 定时器（期间新 acquire 复用并取消） */
   destroyTimer: ReturnType<typeof setTimeout> | null
+  /** start 是否曾持有过（true → 用后不清理，保留用户资产/续传；D3.2） */
+  everStarted: boolean
 }
 
 /** key = parseMagnet 归一 infoHash（单线程下 check→add 无交错，Map 即事实源） */
@@ -113,19 +134,35 @@ interface AcquiredTorrent {
 }
 
 /**
+ * 销毁会话并按 D3.3 决定是否用后清理：纯 probe/play（start 从未持有）删除落盘文件；
+ * start 持有过的保留（用户资产/续传，spec magnet-m4-spec §2 D3）
+ * @param infoHashKey 注册表 key
+ * @param entry 目标会话
+ * @param runtime 运行时参数（linger/限速/清理回调）
+ */
+function destroyEntry(infoHashKey: string, entry: TorrentEntry, runtime: EngineRuntime): void {
+  managed.delete(infoHashKey)
+  const paths = entry.everStarted
+    ? []
+    : entry.torrent.files.map((file) => join(entry.torrent.path, file.path))
+  entry.torrent.destroy()
+  if (paths.length > 0) void runtime.removeFiles(paths).catch(() => undefined)
+}
+
+/**
  * 取得 torrent 会话（创建或复用）。
  * 创建一律 deselect:true——probe 不产生意外下载，start/stream 显式补全选（D3a：stream 计入
- * downloadRefs，释放时对称撤全选）；归零后 linger 延迟 destroy（D3b：复用已发现 peers）
+ * downloadRefs，释放时对称撤全选）；归零后 linger 延迟 destroy（D3b，复用已发现 peers）
  * @param uri 磁力链接（调用方已过 parseMagnet 校验，此处再判一层防引擎直调）
  * @param role 会话角色
  * @param downloadDir 创建时的落盘目录（复用已有 entry 时以先创建者为准）
- * @param lingerMs 归零后保留时长（<=0 立即销毁，单测注入）
+ * @param runtime 运行时参数（linger/上传限速/清理回调）
  */
 async function acquire(
   uri: string,
   role: MagnetRole,
   downloadDir: string | undefined,
-  lingerMs: number
+  runtime: EngineRuntime
 ): Promise<AcquiredTorrent> {
   const parsed = parseMagnet(uri)
   if (parsed === null) throw magnetError('MAG_INVALID_URI')
@@ -133,6 +170,8 @@ async function acquire(
   const infoHashKey = parsed.infoHash ?? parsed.infoHashV2
   if (infoHashKey === null) throw magnetError('MAG_INVALID_URI')
   const client = await getClient()
+  // D2：client 级 ThrottleGroup 统一节流（覆盖全部含后加 torrent）；0 = 不限 → -1
+  client.uploadLimit = runtime.uploadLimitBps <= 0 ? -1 : runtime.uploadLimitBps
   let entry = managed.get(infoHashKey)
   if (entry === undefined) {
     let torrent: WebTorrentTorrent
@@ -144,7 +183,14 @@ async function acquire(
     } catch (err) {
       throw magnetError('MAG_INVALID_URI', err instanceof Error ? err.message : undefined)
     }
-    entry = { torrent, totalRefs: 0, downloadRefs: 0, fullSelection: false, destroyTimer: null }
+    entry = {
+      torrent,
+      totalRefs: 0,
+      downloadRefs: 0,
+      fullSelection: false,
+      destroyTimer: null,
+      everStarted: false
+    }
     managed.set(infoHashKey, entry)
   } else if (entry.destroyTimer !== null) {
     // linger 期间复用：取消挂起的 destroy（D3b）
@@ -153,6 +199,8 @@ async function acquire(
   }
   const target = entry
   target.totalRefs += 1
+  // D3.2：start 持有过 → 用后不清理
+  if (role === 'download') target.everStarted = true
   // D3a：stream 同样计入下载账目（play 会话需全量低优先级回填，否则起播/seek 超阈）
   if (role === 'download' || role === 'stream') target.downloadRefs += 1
 
@@ -170,17 +218,15 @@ async function acquire(
     }
     target.totalRefs -= 1
     if (target.totalRefs <= 0) {
-      if (lingerMs <= 0) {
-        managed.delete(infoHashKey)
-        target.torrent.destroy()
+      if (runtime.lingerMs <= 0) {
+        destroyEntry(infoHashKey, target, runtime)
       } else if (target.destroyTimer === null) {
         // D3b：延迟 destroy，期间新 acquire 复用（peers/wire 保活，起播免重新发现）
         target.destroyTimer = setTimeout(() => {
           if (target.totalRefs <= 0 && managed.get(infoHashKey) === target) {
-            managed.delete(infoHashKey)
-            target.torrent.destroy()
+            destroyEntry(infoHashKey, target, runtime)
           }
-        }, lingerMs)
+        }, runtime.lingerMs)
       }
     }
   }
@@ -282,21 +328,25 @@ function projectProgress(torrent: WebTorrentTorrent): MagnetProgress {
   }
 }
 
-/** 引擎工厂可选参数（D3b：lingerMs 注入，生产缺省 60s，单测传 0 归零即销毁） */
-export interface WebTorrentEngineOptions {
-  lingerMs?: number
+/** 缺省清理实现（D3.3）：删除落盘文件（不存在不报错）；失败由调用方静默兜底 */
+async function defaultRemoveFiles(absolutePaths: string[]): Promise<void> {
+  for (const p of absolutePaths) await rm(p, { force: true })
 }
 
 /** 以已中止信号直接 add 会照常入列——先短路，避免创建无用 torrent */
-function createEngine(options?: WebTorrentEngineOptions): MagnetEngine {
-  const lingerMs = options?.lingerMs ?? DEFAULT_LINGER_MS
+function createEngine(options?: MagnetEngineOptions): MagnetEngine {
+  const runtime: EngineRuntime = {
+    lingerMs: options?.lingerMs ?? DEFAULT_LINGER_MS,
+    uploadLimitBps: options?.uploadLimitBps ?? DEFAULT_UPLOAD_LIMIT_BPS,
+    removeFiles: options?.removeFiles ?? defaultRemoveFiles
+  }
   return {
-    async probe(uri: string, options: MagnetProbeOptions): Promise<MagnetMetadata> {
-      const { torrent, release } = await acquire(uri, 'probe', undefined, lingerMs)
+    async probe(uri: string, probeOptions: MagnetProbeOptions): Promise<MagnetMetadata> {
+      const { torrent, release } = await acquire(uri, 'probe', probeOptions.downloadDir, runtime)
       // probe 无用户取消语义：用一次性 signal 仅复用 settlePhase 的超时/error 通道
       const controller = new AbortController()
       try {
-        await settlePhase(torrent, 'ready', { ...options, signal: controller.signal })
+        await settlePhase(torrent, 'ready', { ...probeOptions, signal: controller.signal })
         return projectMetadata(torrent)
       } finally {
         release()
@@ -309,7 +359,7 @@ function createEngine(options?: WebTorrentEngineOptions): MagnetEngine {
         uri,
         'download',
         options.downloadDir,
-        lingerMs
+        runtime
       )
       // 常驻兜底 error 监听：阶段间隙的 error 不至于触发 EventEmitter 未处理崩溃
       const swallowError = (): void => undefined
@@ -338,7 +388,7 @@ function createEngine(options?: WebTorrentEngineOptions): MagnetEngine {
         uri,
         'stream',
         options.downloadDir,
-        lingerMs
+        runtime
       )
       // 一次性 signal：会话无用户取消语义，仅复用 settlePhase 超时/error 通道（probe 同款）
       const controller = new AbortController()
@@ -371,9 +421,5 @@ function createEngine(options?: WebTorrentEngineOptions): MagnetEngine {
   }
 }
 
-/**
- * 工厂（node.ts 注入点；每次调用返回共享 client + 引用计数注册表上的会话视图）。
- * 参数签名比 MagnetEngineFactory 多一个可选 options——按值兼容可直接注入 deps.engineFactory
- */
-export const createWebTorrentEngine: (options?: WebTorrentEngineOptions) => MagnetEngine =
-  createEngine
+/** 工厂（node.ts 注入点；每次调用返回共享 client + 引用计数注册表上的会话视图） */
+export const createWebTorrentEngine: MagnetEngineFactory = createEngine

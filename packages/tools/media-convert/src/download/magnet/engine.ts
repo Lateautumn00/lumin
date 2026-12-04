@@ -54,6 +54,8 @@ export interface MagnetStartHandlers {
 export interface MagnetProbeOptions {
   /** metadata 获取超时（毫秒），超时以 MAG_METADATA_TIMEOUT 拒绝 */
   timeoutMs: number
+  /** 落盘目录（M4 D3.1：probe 也显式落盘，消除 webtorrent 隐式 cwd；缺省 = 引擎默认路径） */
+  downloadDir?: string
 }
 
 /** start 选项 */
@@ -108,5 +110,18 @@ export interface MagnetEngine {
   openStream(uri: string, options: MagnetStreamOptions): Promise<MagnetStreamHandle>
 }
 
+/** 引擎工厂可选参数（M4：D2 上传限速注入 / D3b linger / D3.3 用后清理回调） */
+export interface MagnetEngineOptions {
+  /** 引用归零后 linger 保留时长（毫秒；<=0 立即销毁，单测注入；生产缺省 60s，D3b） */
+  lingerMs?: number
+  /** 上传限速（字节/秒；0 = 不限速 → client 置 -1；缺省 102400 = 100KB/s，D2 R8 定稿） */
+  uploadLimitBps?: number
+  /**
+   * 纯 probe/play 会话归零销毁后的落盘文件删除（D3.3；start 持有过的不调用）。
+   * 缺省真 fs 实现；单测注入 spy。fire-and-forget，失败静默（尽力而为清理）。
+   */
+  removeFiles?: (absolutePaths: string[]) => Promise<void>
+}
+
 /** 引擎工厂（node.ts 注入，单测替换为假件） */
-export type MagnetEngineFactory = () => MagnetEngine
+export type MagnetEngineFactory = (options?: MagnetEngineOptions) => MagnetEngine

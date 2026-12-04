@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto'
 import type { MediaSourceResolver } from '@lumin/plugin-api'
 import { MEDIA_URL_SCHEME } from '@lumin/shared'
-import type { MagnetEngine, MagnetStreamHandle } from './engine'
+import type { MagnetEngineFactory, MagnetStreamHandle } from './engine'
 
 /** 媒体源 host（壳保留 `local`；本工具占 `magnet`） */
 export const MAGNET_MEDIA_HOST = 'magnet'
@@ -102,7 +102,8 @@ export function exactLengthStream(
 
 /** 可注入依赖（node.ts 注入，单测传假引擎） */
 export interface MagnetStreamDeps {
-  engineFactory: () => MagnetEngine
+  /** 引擎工厂（M4：带 options——node 层注入 uploadLimitBps 等） */
+  engineFactory: MagnetEngineFactory
 }
 
 /** 打开会话入参（downloadDir 与 start 共用默认目录） */

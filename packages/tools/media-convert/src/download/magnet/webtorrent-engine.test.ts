@@ -10,6 +10,7 @@
  *              每例 resetModules 取全新模块单例（modulePromise/clientPromise/managed 缓存隔离）。
  */
 import { EventEmitter } from 'node:events'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MagnetMetadata } from './engine'
 
@@ -17,6 +18,8 @@ import type { MagnetMetadata } from './engine'
 class FakeTorrent extends EventEmitter {
   infoHash = 'a'.repeat(40)
   name = 'demo.mp4'
+  /** 下载根（M4 D3.3 清理路径 = join(path, file.path)） */
+  path = 'C:/tmp/magnet'
   length = 1024
   downloaded = 0
   progress = 0
@@ -47,19 +50,31 @@ class FakeTorrent extends EventEmitter {
   deselect = vi.fn()
 }
 
+/** 清理回调 mock（模块级共享，loadEngine 每次 clear；必须先于 state 初始化） */
+const removeFilesMock = vi.fn(async (_paths: string[]) => undefined)
+
 /** 用例级行为开关（client 构造时会重建 add 实现，不能直接替换 mock 引用） */
 const state: {
   torrent: FakeTorrent
+  client: { uploadLimit: number } | null
   addThrows: boolean
   addCalls: Array<{ torrentId: string; opts?: { path?: string; deselect?: boolean } }>
+  /** D3.3 清理回调 spy（loadEngine 自动注入，杜绝真 fs） */
+  removeFiles: typeof removeFilesMock
 } = {
   torrent: new FakeTorrent(),
+  client: null,
   addThrows: false,
-  addCalls: []
+  addCalls: [],
+  removeFiles: removeFilesMock
 }
 
 vi.mock('webtorrent', () => ({
   default: class FakeClient {
+    uploadLimit = -1
+    constructor() {
+      state.client = this
+    }
     add = (torrentId: string, opts?: { path?: string; deselect?: boolean }): FakeTorrent => {
       if (state.addThrows) throw new Error('invalid torrent id')
       state.addCalls.push({ torrentId, opts })
@@ -69,13 +84,20 @@ vi.mock('webtorrent', () => ({
   }
 }))
 
-/** 每例重载引擎模块（清空模块级 client/module/managed 缓存）；lingerMs:0 归零即 destroy */
+/**
+ * 每例重载引擎模块（清空模块级 client/module/managed 缓存）。
+ * @param lingerMs 归零后 linger（缺省 0 = 立即 destroy，沿用 M3 断言语义）
+ * @param extra 额外引擎选项（uploadLimitBps 等）
+ */
 async function loadEngine(
-  lingerMs = 0
+  lingerMs = 0,
+  extra?: { uploadLimitBps?: number }
 ): Promise<ReturnType<import('./engine').MagnetEngineFactory>> {
   vi.resetModules()
+  state.client = null
+  state.removeFiles.mockClear()
   const mod = await import('./webtorrent-engine')
-  return mod.createWebTorrentEngine({ lingerMs })
+  return mod.createWebTorrentEngine({ lingerMs, removeFiles: state.removeFiles, ...extra })
 }
 
 beforeEach(() => {
@@ -159,6 +181,53 @@ describe('webtorrent-engine probe', () => {
     // 再次归零 → linger 到期 → destroy（且仅 1 次）
     await flush(80)
     expect(state.torrent.destroy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('webtorrent-engine M4（spec magnet-m4-spec §2）', () => {
+  it('D2：上传限速缺省 102400 生效到 client；uploadLimitBps:0 → -1 不限', async () => {
+    const engine = await loadEngine()
+    state.torrent.ready = true
+    await engine.probe(validUri, { timeoutMs: 1000 })
+    expect(state.client?.uploadLimit).toBe(102_400)
+
+    // 0 = 不限速（settings 可关）→ client 置 -1
+    const unlimited = await loadEngine(0, { uploadLimitBps: 0 })
+    state.torrent.ready = true
+    await unlimited.probe(validUri, { timeoutMs: 1000 })
+    expect(state.client?.uploadLimit).toBe(-1)
+  })
+
+  it('D3.1：probe 显式 downloadDir → add 带 path（消除隐式 cwd）', async () => {
+    const engine = await loadEngine()
+    state.torrent.ready = true
+    await engine.probe(validUri, { timeoutMs: 1000, downloadDir: 'C:/tmp/magnet' })
+    expect(state.addCalls[0]?.opts).toEqual({ deselect: true, path: 'C:/tmp/magnet' })
+  })
+
+  it('D3.3：纯 probe 会话归零销毁后清理落盘（join(path, file.path)）', async () => {
+    const engine = await loadEngine()
+    state.torrent.ready = true
+    await engine.probe(validUri, { timeoutMs: 1000 })
+    expect(state.torrent.destroy).toHaveBeenCalledTimes(1)
+    expect(state.removeFiles).toHaveBeenCalledWith([join('C:/tmp/magnet', 'demo.mp4')])
+  })
+
+  it('D3.3：start 持有过的会话归零销毁不清理（用户资产/续传保留）', async () => {
+    const engine = await loadEngine()
+    state.torrent.ready = true
+    const promise = engine.start(validUri, {
+      downloadDir: 'C:/tmp/magnet',
+      timeoutMs: 1000,
+      signal: new AbortController().signal,
+      handlers: { onMetadata: vi.fn(), onProgress: vi.fn() }
+    })
+    await flush()
+    state.torrent.done = true
+    state.torrent.emit('done')
+    await promise
+    expect(state.torrent.destroy).toHaveBeenCalledTimes(1)
+    expect(state.removeFiles).not.toHaveBeenCalled()
   })
 })
 
