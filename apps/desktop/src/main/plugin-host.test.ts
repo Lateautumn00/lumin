@@ -152,4 +152,39 @@ describe('loadTools', () => {
     )
     expect(seen).toBe(secure)
   })
+
+  it('deps.registerMediaSource 缺省 → ctx.registerMediaSource 为 undefined；提供 → 原样注入', async () => {
+    // 缺省分支（M3 路径 B：壳可选能力，不传时工具侧 registerMediaSource?.() 短路）
+    const { deps: depsNoMedia } = createDeps()
+    let seenMedia: unknown = 'unset'
+    await loadTools(
+      [
+        {
+          manifest: validManifest,
+          registerMain: (ctx) => {
+            seenMedia = ctx.registerMediaSource
+          }
+        }
+      ],
+      depsNoMedia
+    )
+    expect(seenMedia).toBeUndefined()
+
+    // 注入分支：registerMediaSource 原样透传给 ctx（media-protocol 分发器）
+    const { deps: depsWithMedia } = createDeps()
+    const registerMediaSource = vi.fn()
+    let seen: unknown = 'unset'
+    await loadTools(
+      [
+        {
+          manifest: validManifest,
+          registerMain: (ctx) => {
+            seen = ctx.registerMediaSource
+          }
+        }
+      ],
+      { ...depsWithMedia, registerMediaSource }
+    )
+    expect(seen).toBe(registerMediaSource)
+  })
 })
