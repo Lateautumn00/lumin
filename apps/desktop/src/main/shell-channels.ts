@@ -46,11 +46,20 @@ const trashPathsSchema = z.object({
   paths: z.array(z.string().min(1)).min(1).max(200)
 })
 
+/** 打开外链（仅 https 白名单，防 javascript:/file: 等伪协议注入） */
+const openUrlSchema = z.object({
+  url: z.string().min(1).max(2048).startsWith('https://')
+})
+
 export interface ShellChannelDeps {
   settings: SettingsService
   queue: TaskQueue
   logDir: () => string
-  updater: { check(): Promise<UpdateCheckResult>; install(): void }
+  updater: {
+    check(): Promise<UpdateCheckResult>
+    checkGitHub(): Promise<{ version: string; url: string }>
+    install(): void
+  }
 }
 
 export function registerShellChannels(bus: IpcBus, deps: ShellChannelDeps): void {
@@ -152,6 +161,18 @@ export function registerShellChannels(bus: IpcBus, deps: ShellChannelDeps): void
   })
 
   bus.registerSync('lumin:update:check', 'lumin', 'update:check', () => deps.updater.check())
+
+  // Q88 双通道更新之二：查 GitHub Releases 最新版（版本号 + Release 页，供「前往下载」）
+  bus.registerSync('lumin:update:check-github', 'lumin', 'update:check-github', () =>
+    deps.updater.checkGitHub()
+  )
+
+  // 打开外链（系统浏览器；仅 https，Q88「前往下载」GitHub Release 页）
+  bus.registerSync('lumin:shell:open-url', 'lumin', 'shell:open-url', async ({ payload }) => {
+    const parsed = openUrlSchema.safeParse(payload)
+    if (!parsed.success) throw makeError('INVALID_PAYLOAD', '打开链接参数无效（仅支持 https）')
+    await shell.openExternal(parsed.data.url)
+  })
 
   bus.registerSync('lumin:update:install', 'lumin', 'update:install', () => {
     deps.updater.install()

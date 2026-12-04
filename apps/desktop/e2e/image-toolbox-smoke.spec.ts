@@ -199,6 +199,38 @@ test.describe('image-toolbox（图片工具箱）冒烟', () => {
     }
   })
 
+  test('Q88 缩略图：asset-urls 返回 lumin-media URL，输入行渲染 img', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumin-e2e-thumb-'))
+    const img = path.join(dir, '缩略 图.png')
+    await makeImage(['-f', 'lavfi', '-i', 'color=c=red:s=64x48:d=1', '-frames:v', '1', img])
+    const { app, page } = await launch()
+    await ensureReady(page)
+    try {
+      // 通道契约：批量路径 → lumin-media:// URL（目录不入表）
+      const outcome = await page.evaluate(
+        (args: { file: string; dir: string }) =>
+          window.lumin.invoke<{ urls: Record<string, string> }>('image-toolbox:asset-urls', {
+            paths: [args.file, args.dir]
+          }),
+        { file: img, dir: path.dirname(img) }
+      )
+      expect(outcome.urls[img]).toMatch(/^lumin-media:\/\//)
+      expect(outcome.urls[path.dirname(img)]).toBeUndefined()
+
+      // UI：添加图片后输入行出现缩略图（lumin-media 协议直出，非占位）
+      // 多页签常驻挂载 → 首个 file input 即 legacy 共享区 DropZone（压缩页签）
+      await clickSidebarTool(page, '图片工具箱')
+      await page.locator('input[type="file"]').first().setInputFiles(img)
+      await expect(page.locator('img[src^="lumin-media://"]').first()).toBeVisible({
+        timeout: 15000
+      })
+      await expect(page.getByText('缩略 图.png')).toBeVisible()
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+      await app.close()
+    }
+  })
+
   test('压缩任务（R2.1 中文+空格路径）：progress → done → 产物存在且体积减小口径正确', async () => {
     const { app, page } = await launch()
     await ensureReady(page)

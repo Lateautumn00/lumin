@@ -6,6 +6,8 @@
  */
 import type {
   AppendHistoryPayload,
+  AssetUrlsPayload,
+  AssetUrlsResult,
   CollectFolderPayload,
   CollectFolderResult,
   ConfigResult,
@@ -59,4 +61,9 @@ export function appendHistory(payload: AppendHistoryPayload): Promise<HistoryRes
 /** 清空处理历史（M63） */
 export function clearHistory(): Promise<HistoryResult> {
   return window.lumin.invoke('image-toolbox:clear-history', {})
+}
+
+/** 批量取图片预览 URL（Q88 #3 缩略图；缺失条目 = 不可预览） */
+export function assetUrls(payload: AssetUrlsPayload): Promise<AssetUrlsResult> {
+  return window.lumin.invoke('image-toolbox:asset-urls', payload)
 }

@@ -10,6 +10,7 @@ vi.mock('electron', () => ({
   app: { getVersion: () => '1.2.3', getLocale: () => 'zh-CN' },
   shell: {
     openPath: vi.fn(async () => ''),
+    openExternal: vi.fn(async () => undefined),
     showItemInFolder: vi.fn(),
     trashItem: vi.fn(async () => undefined)
   },
@@ -57,6 +58,10 @@ function createHarness(): {
       checkCount += 1
       return { checked: false, reason: 'dev-mode' } as const
     },
+    checkGitHub: async () => ({
+      version: '9.9.9',
+      url: 'https://github.com/x/releases/tag/v9.9.9'
+    }),
     install: () => {
       installCount += 1
     }
@@ -237,5 +242,30 @@ describe('registerShellChannels', () => {
     expect(checks()).toBe(1)
     expect(await call('lumin:update:install', undefined)).toBeUndefined()
     expect(installs()).toBe(1)
+  })
+
+  it('update:check-github 透传 GitHub 最新版本信息（Q88 双通道）', async () => {
+    const { call } = createHarness()
+    expect(await call('lumin:update:check-github', undefined)).toEqual({
+      version: '9.9.9',
+      url: 'https://github.com/x/releases/tag/v9.9.9'
+    })
+  })
+
+  it('shell:open-url 仅放行 https（拒绝非 https 与缺省）', async () => {
+    const { call } = createHarness()
+    await expect(
+      call('lumin:shell:open-url', { url: 'https://github.com/x/releases/latest' })
+    ).resolves.toBeUndefined()
+    expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/x/releases/latest')
+    await expect(
+      call('lumin:shell:open-url', { url: 'javascript:alert(1)' })
+    ).rejects.toMatchObject({ code: 'INVALID_PAYLOAD' })
+    await expect(call('lumin:shell:open-url', { url: 'file:///C:/x' })).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD'
+    })
+    await expect(call('lumin:shell:open-url', {})).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD'
+    })
   })
 })

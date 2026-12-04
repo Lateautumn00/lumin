@@ -118,3 +118,79 @@ describe('createUpdaterService', () => {
     expect(updaterMock.quitAndInstall).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('checkGitHub（Q88 双通道之一：查 GitHub Releases 最新版）', () => {
+  /** 造 fetch 打桩：返回指定状态与 JSON 体 */
+  function fakeFetch(status: number, body: unknown): typeof fetch {
+    return vi.fn(async () =>
+      status === 200
+        ? ({ ok: true, status, json: async () => body } as unknown as Response)
+        : ({ ok: false, status, json: async () => body } as unknown as Response)
+    ) as unknown as typeof fetch
+  }
+
+  it('成功：tag_name 去 v 前缀 + html_url 透传', async () => {
+    const service = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: fakeFetch(200, {
+        tag_name: 'v0.1.6',
+        html_url: 'https://github.com/Lateautumn00/lumin/releases/tag/v0.1.6'
+      })
+    })
+    expect(await service.checkGitHub()).toEqual({
+      version: '0.1.6',
+      url: 'https://github.com/Lateautumn00/lumin/releases/tag/v0.1.6'
+    })
+  })
+
+  it('html_url 缺失或非 https：回退 Releases 页', async () => {
+    const service = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: fakeFetch(200, { tag_name: 'v1.0.0', html_url: 'javascript:alert(1)' })
+    })
+    expect((await service.checkGitHub()).url).toBe(
+      'https://github.com/Lateautumn00/lumin/releases/latest'
+    )
+  })
+
+  it('限流 403 → BUSY 中文文案；其他 HTTP 异常 → INTERNAL', async () => {
+    const limited = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: fakeFetch(403, {})
+    })
+    await expect(limited.checkGitHub()).rejects.toMatchObject({
+      code: 'BUSY',
+      message: expect.stringContaining('频繁')
+    })
+
+    const broken = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: fakeFetch(500, {})
+    })
+    await expect(broken.checkGitHub()).rejects.toMatchObject({
+      code: 'INTERNAL',
+      message: expect.stringContaining('HTTP 500')
+    })
+  })
+
+  it('网络失败（fetch 抛错）→ TIMEOUT 归一文案', async () => {
+    const service = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: vi.fn(async () => {
+        throw new TypeError('fetch failed')
+      }) as unknown as typeof fetch
+    })
+    await expect(service.checkGitHub()).rejects.toMatchObject({
+      code: 'TIMEOUT',
+      message: expect.stringContaining('无法连接 GitHub')
+    })
+  })
+
+  it('tag_name 格式异常 → INTERNAL', async () => {
+    const service = createUpdaterService({
+      onEvent: () => undefined,
+      fetchImpl: fakeFetch(200, { tag_name: 'nightly' })
+    })
+    await expect(service.checkGitHub()).rejects.toMatchObject({ code: 'INTERNAL' })
+  })
+})

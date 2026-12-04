@@ -198,7 +198,8 @@ export const cropOptionsSchema = z
     height: z.number().int().min(1).max(100).default(100)
   })
   .refine(
-    (value) => value.mode !== 'free' || (value.x + value.width <= 100 && value.y + value.height <= 100),
+    (value) =>
+      value.mode !== 'free' || (value.x + value.width <= 100 && value.y + value.height <= 100),
     { message: '裁剪区域超出图片范围' }
   )
 export type CropOptions = z.infer<typeof cropOptionsSchema>
@@ -404,3 +405,17 @@ export type CollectFolderResult = z.infer<typeof collectFolderResultSchema>
 /** 保存输出目录记忆（renderer 选择目录后即时落盘） */
 export const setOutputDirPayloadSchema = z.object({ outputDir: z.string().min(1) })
 export type SetOutputDirPayload = z.infer<typeof setOutputDirPayloadSchema>
+
+// —— asset-urls（sync，Q88 #3 缩略图预览） —
+
+/** 批量取图片的 lumin-media 预览 URL（输入/结果列表缩略图；单张失败不入表） */
+export const assetUrlsPayloadSchema = z.object({
+  paths: z.array(z.string().min(1)).min(1).max(MAX_BATCH_FILES)
+})
+export type AssetUrlsPayload = z.infer<typeof assetUrlsPayloadSchema>
+
+/** 路径 → lumin-media:// URL 映射（缺失条目 = 该路径不可预览） */
+export const assetUrlsResultSchema = z.object({
+  urls: z.record(z.string().min(1), z.string().min(1))
+})
+export type AssetUrlsResult = z.infer<typeof assetUrlsResultSchema>

@@ -358,6 +358,32 @@ describe('config', () => {
   })
 })
 
+describe('asset-urls（Q88 #3 缩略图）', () => {
+  it('批量路径返回 lumin-media URL；目录与不存在路径不入表', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lumin-it-thumb-'))
+    roots.push(dir)
+    const file = join(dir, 'a.png')
+    writeFileSync(file, 'x')
+    const harness = createHarness()
+    const result = (await invokeIpc(harness, 'asset-urls', {
+      paths: [file, dir, join(dir, 'missing.png')]
+    })) as { urls: Record<string, string> }
+    expect(result.urls[file]).toMatch(/^lumin-media:\/\//)
+    expect(result.urls[dir]).toBeUndefined()
+    expect(result.urls[join(dir, 'missing.png')]).toBeUndefined()
+  })
+
+  it('空数组与缺字段 → INVALID_PAYLOAD', async () => {
+    const harness = createHarness()
+    await expect(invokeIpc(harness, 'asset-urls', { paths: [] })).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD'
+    })
+    await expect(invokeIpc(harness, 'asset-urls', {})).rejects.toMatchObject({
+      code: 'INVALID_PAYLOAD'
+    })
+  })
+})
+
 describe('set-output-dir', () => {
   it('选择目录后即时记忆（config 可读）', async () => {
     const picked = mkdtempSync(join(tmpdir(), 'lumin-it-pick-'))
@@ -865,11 +891,11 @@ describe('process rotate/crop（M70 §4.48 合并）', () => {
   })
 })
 
-  const gifPayload = (files: string[], outputDir: string) => ({
-    files,
-    outputDir,
-    options: { durationMs: 500, loop: 0, width: 0 }
-  })
+const gifPayload = (files: string[], outputDir: string) => ({
+  files,
+  outputDir,
+  options: { durationMs: 500, loop: 0, width: 0 }
+})
 
 describe('make-gif（M40）', () => {
   it('三帧 → 画布规划/帧率/循环/filter_complex + 结果体积', async () => {

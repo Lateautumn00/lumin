@@ -32,6 +32,7 @@ import TaskProgress from '@lumin/ui/TaskProgress.vue'
 import PathLink from '@lumin/ui/PathLink.vue'
 import {
   appendHistory,
+  assetUrls,
   clearHistory,
   collectFolder,
   config,
@@ -391,6 +392,8 @@ async function onAdd(paths: string[]): Promise<void> {
     showError(err)
   } finally {
     probing.value = false
+    // 输入列表缩略图（Q88 #3）
+    void loadThumbs(fresh)
   }
 }
 
@@ -400,6 +403,27 @@ function onInvalid(reason: string): void {
   window.setTimeout(() => {
     invalidHint.value = ''
   }, 3000)
+}
+
+/** 缩略图 URL 缓存（Q88 #3：path → lumin-media:// URL；img loading=lazy 只解码可见行） */
+const thumbs = ref<Record<string, string>>({})
+
+/** 批量拉取缩略图 URL（幂等：只请求未缓存路径；失败静默——无图仅缺占位，不阻塞主流程） */
+async function loadThumbs(paths: string[]): Promise<void> {
+  const missing = [...new Set(paths)].filter((path) => thumbs.value[path] === undefined)
+  if (missing.length === 0) return
+  try {
+    const { urls } = await assetUrls({ paths: missing })
+    thumbs.value = { ...thumbs.value, ...urls }
+  } catch {
+    // 预览失败不阻塞处理主流程
+  }
+}
+
+/** 缩略图加载失败（文件被移动/删除）→ 隐藏破图占位 */
+function hideBrokenThumb(event: Event): void {
+  const target = event.target as HTMLImageElement
+  target.style.visibility = 'hidden'
 }
 
 function removeRow(path: string): void {
@@ -445,7 +469,10 @@ function onEvent(event: TaskEvent): void {
     if (taskKind.value === 'gif') {
       const gif = (event.result as MakeGifResult | undefined) ?? null
       gifResult.value = gif
-      if (gif !== null) recordHistory('gif', 1, 0, gif.outputPath)
+      if (gif !== null) {
+        recordHistory('gif', 1, 0, gif.outputPath)
+        void loadThumbs([gif.outputPath])
+      }
       return
     }
     const result = event.result as {
@@ -454,6 +481,8 @@ function onEvent(event: TaskEvent): void {
     }
     results.value = result.outputs ?? []
     resultFailures.value = result.failures ?? []
+    // 结果缩略图（Q88 #3：处理完直接看效果，免开文件）
+    void loadThumbs(results.value.map((item) => item.output))
     recordHistory(
       taskMode,
       results.value.length,
@@ -865,12 +894,23 @@ onUnmounted(detach)
             :key="row.file"
             class="flex items-center justify-between rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] px-3 py-1.5"
           >
-            <div class="min-w-0 flex-1">
-              <div class="truncate text-sm">{{ row.name }}</div>
-              <div class="text-xs text-[var(--lumin-color-text-secondary)]">
-                {{ row.width > 0 ? `${row.width}×${row.height}` : row.format }}
-                <template v-if="row.sizeBytes > 0"> · {{ formatBytes(row.sizeBytes) }}</template>
-                <NTag v-if="row.animated" size="tiny" :bordered="false" class="ml-1">动画</NTag>
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <!-- 输入缩略图（Q88 #3；lazy 只解码可见行） -->
+              <img
+                v-if="thumbs[row.file]"
+                :src="thumbs[row.file]"
+                loading="lazy"
+                alt=""
+                class="h-9 w-9 shrink-0 rounded-[var(--lumin-radius-sm)] object-cover"
+                @error="hideBrokenThumb"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-sm">{{ row.name }}</div>
+                <div class="text-xs text-[var(--lumin-color-text-secondary)]">
+                  {{ row.width > 0 ? `${row.width}×${row.height}` : row.format }}
+                  <template v-if="row.sizeBytes > 0"> · {{ formatBytes(row.sizeBytes) }}</template>
+                  <NTag v-if="row.animated" size="tiny" :bordered="false" class="ml-1">动画</NTag>
+                </div>
               </div>
             </div>
             <div class="flex items-center gap-1">
@@ -1419,17 +1459,28 @@ onUnmounted(detach)
           :key="item.output"
           class="flex items-center justify-between rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] px-3 py-1.5"
         >
-          <div class="min-w-0 flex-1">
-            <div class="truncate text-sm">
-              <PathLink
-                :path="item.output"
-                :label="item.output.replace(/^.*[\\/]/, '')"
-                :reveal="false"
-              />
-            </div>
-            <div class="text-xs text-[var(--lumin-color-text-secondary)]">
-              {{ formatBytes(item.beforeBytes) }} → {{ formatBytes(item.afterBytes) }}
-              <span v-if="ratioText(item) !== ''">{{ ratioText(item) }}</span>
+          <div class="flex min-w-0 flex-1 items-center gap-2">
+            <!-- 结果缩略图（Q88 #3：处理完直接看效果） -->
+            <img
+              v-if="thumbs[item.output]"
+              :src="thumbs[item.output]"
+              loading="lazy"
+              alt=""
+              class="h-12 w-12 shrink-0 rounded-[var(--lumin-radius-sm)] object-cover"
+              @error="hideBrokenThumb"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm">
+                <PathLink
+                  :path="item.output"
+                  :label="item.output.replace(/^.*[\\/]/, '')"
+                  :reveal="false"
+                />
+              </div>
+              <div class="text-xs text-[var(--lumin-color-text-secondary)]">
+                {{ formatBytes(item.beforeBytes) }} → {{ formatBytes(item.afterBytes) }}
+                <span v-if="ratioText(item) !== ''">{{ ratioText(item) }}</span>
+              </div>
             </div>
           </div>
           <NButton size="tiny" quaternary @click="reveal(item)">

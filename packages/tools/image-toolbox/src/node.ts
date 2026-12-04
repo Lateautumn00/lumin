@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { runProcess, tail, type RunProcessResult } from '@lumin/node-kit'
-import { isStructuredError, makeError } from '@lumin/shared'
+import { isStructuredError, makeError, toMediaUrl } from '@lumin/shared'
 import type {
   IpcHandler,
   MainPluginContext,
@@ -23,6 +23,8 @@ import type {
 import {
   MAX_FILE_BYTES,
   appendHistoryPayloadSchema,
+  assetUrlsPayloadSchema,
+  assetUrlsResultSchema,
   collectFolderPayloadSchema,
   collectFolderResultSchema,
   configResultSchema,
@@ -35,6 +37,7 @@ import {
   processPayloadSchema,
   processResultSchema,
   setOutputDirPayloadSchema,
+  type AssetUrlsResult,
   type MakeGifPayload,
   type MakeGifResult,
   type ProcessFailure,
@@ -243,6 +246,24 @@ export function registerWith(ctx: MainPluginContext, deps: ImageToolboxDeps): vo
       outputDir: saved ?? defaultOutputDir,
       history: parseHistory(rawHistory)
     })
+  })
+
+  // —— asset-urls（sync，Q88 #3 缩略图）：批量图片路径 → lumin-media:// URL（CSP img-src 已放行） ——
+  ctx.registerIpc('asset-urls', async ({ payload }): Promise<AssetUrlsResult> => {
+    const parsed = assetUrlsPayloadSchema.safeParse(payload)
+    if (!parsed.success) throw makeError('INVALID_PAYLOAD', '预览参数无效')
+    const urls: Record<string, string> = {}
+    for (const path of parsed.data.paths) {
+      try {
+        const info = statSync(path)
+        // 仅普通文件（目录/失效链接跳过，不入表 → 渲染侧不出缩略图）
+        if (!info.isFile()) continue
+        urls[path] = toMediaUrl(path)
+      } catch {
+        // 单张失败（不存在/被占用）不阻塞整批
+      }
+    }
+    return assetUrlsResultSchema.parse({ urls })
   })
 
   // —— collect-folder（sync，M63）：递归收集支持图片（白名单 + 2000 上限） ——
