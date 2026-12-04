@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { LUMIN_INVOKE_CHANNEL, TASK_EVENT_CHANNEL, UPDATE_EVENT_CHANNEL } from '@lumin/shared'
 import { DEV_CSP, PROD_CSP } from './csp'
 import { createIpcBus } from './ipc-bus'
-import { registerMediaHandler, registerMediaScheme } from './media-protocol'
+import { registerMediaHandler, registerMediaScheme, registerMediaSource } from './media-protocol'
 import { loadTools, type ToolRegistration } from './plugin-host'
 import { createTaskQueue } from './task-queue'
 import { registerShellChannels } from './shell-channels'
@@ -174,7 +174,9 @@ async function bootstrap(): Promise<void> {
       isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
       encryptString: (plain) => safeStorage.encryptString(plain).toString('base64'),
       decryptString: (cipher) => safeStorage.decryptString(Buffer.from(cipher, 'base64'))
-    }
+    },
+    // 壳级媒体源：工具经此注册 lumin-media://<host>/ 分支（Q86/M87 方案 §4.2）
+    registerMediaSource
   })
   for (const failure of result.failed) {
     logger.error(`工具加载失败：${failure.id}`, failure.message)

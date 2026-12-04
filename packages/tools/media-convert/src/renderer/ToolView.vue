@@ -100,6 +100,7 @@ const downloadMounted = ref(false)
 watch(tab, (value) => {
   if (value === 'download') downloadMounted.value = true
 })
+
 const transcodeFormat = ref<VideoContainer>('mp4')
 const transcodeMode = ref<'encode' | 'remux'>('encode')
 const transcodeCodec = ref<'h264' | 'h265'>('h264')

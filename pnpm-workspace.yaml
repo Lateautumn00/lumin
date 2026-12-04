@@ -14,6 +14,16 @@ allowBuilds:
   electron-winstaller: true
   onnxruntime-node: true
   koffi: true
+  # 磁力功能（Q86/M87）：webtorrent → webrtc-polyfill → node-datachannel 硬依赖原生 N-API 模块，
+  # 安装脚本 prebuild-install 拉取预编译二进制（Electron 45 加载 Spike 实测通过，见 magnet-poc-report §4.4）
+  node-datachannel: true
+  # 以下为 webtorrent 传递的可选原生包，全部禁用构建（纯 JS 回退可用，显式 false 消除 ERR_PNPM_IGNORED_BUILDS）：
+  # utp-native —— 产品配置固定 utp:false（M1 实测连接重置崩进程）；bufferutil/utf-8-validate —— ws 可选加速；
+  # ip-set —— 脚本仅 only-allow pnpm 守卫（本仓库即 pnpm，no-op）
+  utp-native: false
+  bufferutil: false
+  utf-8-validate: false
+  ip-set: false
 minimumReleaseAgeExclude:
   - '@turbo/darwin-64@2.11.11'
   - '@turbo/darwin-arm64@2.11.11'

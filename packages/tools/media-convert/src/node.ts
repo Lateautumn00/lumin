@@ -64,6 +64,7 @@ import {
 } from './naming'
 import { registerMain as registerDownloadMain } from './download/node'
 import { registerMain as registerPlayerMain } from './player/node'
+import { registerMain as registerMagnetMain } from './download/magnet/node'
 
 /** 可注入依赖（单测传假件；image-toolbox/file-hasher 同口径） */
 export interface MediaConvertDeps {
@@ -238,6 +239,8 @@ export function registerWith(ctx: MainPluginContext, deps: MediaConvertDeps): vo
   // —— 整包并入页签（M73）：下载 / 播放各自前缀注册，宿主五页签逻辑不动 ——
   registerDownloadMain(namespacedContext(ctx, 'download'))
   registerPlayerMain(namespacedContext(ctx, 'player'))
+  // —— 磁力功能（Q86/M87）：根 ctx 裸 action 注册为 media-convert:magnet-*（不加 download- 前缀） ——
+  registerMagnetMain(ctx)
 
   ctx.log.info('media-convert registered', { engineDir })
 }

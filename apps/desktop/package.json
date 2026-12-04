@@ -20,7 +20,8 @@
     "iconv-lite": "0.7.3",
     "koffi": "3.3.8",
     "onnxruntime-node": "1.31.1",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "webtorrent": "3.0.21"
   },
   "devDependencies": {
     "@lucide/vue": "1.72.0",
