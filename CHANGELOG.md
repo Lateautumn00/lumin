@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- **桌面整理**（`desktop-tidy`）：扫描桌面根目录散件，按「文件类型 / 创建日期 / 自定义规则」三模式互斥整理（`docs/spec/desktop-tidy.md` 字段级清单，plan Q87/M88）。
+  - 6 个 IPC 通道 `desktop-tidy:scan|plan|execute|undo|config|set-config`，入参 zod 校验；条目上限 1,000（`DESK_TOO_MANY`），路径与 `..` 穿越整批拒绝（`DESK_INVALID_MOVE`）。
+  - 预览表多选，逐条显示「原名 / 大小 / 修改时间 / → 目标」，目标即落盘路径（冲突时计划期与执行期双重 `(1)` 后缀）。
+  - 7 类预设文件夹（文档/图片/视频/音频/压缩包/代码/其他）；自定义扩展名规则**优先于预设**；`desktop.ini`/`.lnk`/点开头排除并计数；`其他` 默认可关。
+  - 执行 = 逐条 `mkdir + rename`，单条失败入 `failures` 整批继续；取消保留已移动部分。
+  - **撤销日志**：`userData/desktop-tidy/last-run.json`，undo 逆向恢复（根目录同名自动 `(1)`），全部成功删日志；坏日志按无日志处理不崩溃。
+  - 三态 UI：空态扫描引导 / 执行进度 + 取消按钮 / 结果汇总 + 撤销按钮；报错态 `DESK_*` 中文文案 + detail + 可重试标记。
+  - 零新增依赖/二进制；单测 75 例（覆盖率门禁四项 ≥80%）；chunk gzip 46.8KB（R5 <200KB 达标）。
+
 ## [0.1.4] - 2026-12-04
 
 ### Added
