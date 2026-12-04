@@ -1,19 +1,8 @@
-# 自动更新源（generic provider，客户端读取本文件）
-# v0.1.4：条目取自 pnpm dist 产物（sha512 / size 为真实值），
-# 下载地址使用 Release 资产绝对地址（generic provider 以本文件所在目录为 base，资产不在同目录时必须写绝对地址）。
-#
-# v0.1.4 变化：新增 M87 磁力链接解析与边下边播（media-convert 下载页签「磁力链接」模式，WebTorrent 纯 JS 主进程引擎、
-# lumin-media://magnet/ 边下边播、合规三重呈现）；发包前安全审计清零——tar 升 8.1.2（19 high）、
-# ip@2.0.1 替换为修复 fork @bybrave/ip2@3.1.0（audit:high 20 → 0）。
-#
-# Q84 双源发布：同一份 latest.yml 与安装包同时上传 GitHub Release 与 Gitee Release；
-# 客户端固定读取 electron-builder.yml 里 publish.url 指向的一份 feed（当前为 Gitee），
-# 另一处仅作下载备用源，两处版本与 SHA256 必须一致。
-version: 0.1.4
+version: 0.1.5
 files:
-  - url: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.4/Lumin-0.1.4-win-x64-setup.exe
-    sha512: F/wcw0WJH6n2BBNQU5qmMXOBIop23XPyiZphNlHfPYPDiD9VQASKV1m41ajT+oqCc8ooj5VfnHV1o9GmvLt6UQ==
-    size: 203428047
-path: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.4/Lumin-0.1.4-win-x64-setup.exe
-sha512: F/wcw0WJH6n2BBNQU5qmMXOBIop23XPyiZphNlHfPYPDiD9VQASKV1m41ajT+oqCc8ooj5VfnHV1o9GmvLt6UQ==
-releaseDate: '2026-12-04T04:33:36.560Z'
+  - url: Lumin-0.1.5-win-x64-setup.exe
+    sha512: 6k+YMoVyFuYA6l7r+LtYRl6/C+tZYgt8R58qdPQ8Rj6/3riu3iAHpP36nvltZIHpyInD/ZR34OAOJaA+u63C3Q==
+    size: 203473235
+path: Lumin-0.1.5-win-x64-setup.exe
+sha512: 6k+YMoVyFuYA6l7r+LtYRl6/C+tZYgt8R58qdPQ8Rj6/3riu3iAHpP36nvltZIHpyInD/ZR34OAOJaA+u63C3Q==
+releaseDate: '2026-12-04T09:25:38.966Z'

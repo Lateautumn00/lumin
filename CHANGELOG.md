@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-04
+
 ### Added
 
 - **桌面整理**（`desktop-tidy`）：扫描桌面根目录散件，按「文件类型 / 创建日期 / 自定义规则」三模式互斥整理（`docs/spec/desktop-tidy.md` 字段级清单，plan Q87/M88）。
