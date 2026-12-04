@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **版本号与更新双通道 + 图片缩略图**（plan Q88/M89）：
+  - 版本号两处常驻：窗口标题 `Lumin v0.1.5`（renderer `document.title`）+ 关于页更新区「当前版本」与检查结果对比。
+  - 更新双通道并存：点「检查更新」并行① electron-updater 应用内自动下载（feed 仍指 Gitee，Q84 不变）② 新通道 `lumin:update:check-github` 查 GitHub Releases latest（10s 超时，限流 `BUSY` / HTTP `INTERNAL` / 网络 `TIMEOUT` 结构化中文文案）；有新版显示「GitHub 最新 vX（当前 vY）」+「前往下载」→ 新通道 `lumin:shell:open-url`（仅 https 白名单）系统浏览器打开 Release 页。
+  - **图片工具箱缩略图**：新通道 `image-toolbox:asset-urls` 批量路径 → `lumin-media://` 预览 URL（复用 file-preview 同款协议，CSP 已放行）；输入列表 36px、结果列表 48px 缩略图（`loading=lazy` 按需解码），旋转等操作处理完直接看效果、免开文件；破图自动隐藏。零新增依赖。
+
 ## [0.1.5] - 2026-12-04
 
 ### Added
