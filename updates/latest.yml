@@ -1,18 +1,19 @@
 # 自动更新源（generic provider，客户端读取本文件）
-# v0.1.3：条目取自 pnpm dist 产物（sha512 / size 为真实值），
+# v0.1.4：条目取自 pnpm dist 产物（sha512 / size 为真实值），
 # 下载地址使用 Release 资产绝对地址（generic provider 以本文件所在目录为 base，资产不在同目录时必须写绝对地址）。
 #
-# v0.1.3 变化：新增 M86 文件/文件夹占用查询（file-scanner 第 8 页签，koffi FFI 调 Restart Manager）；
-# 死代码清理与日志格式统一；cross-spawn 升至 7.1.2 修复 Windows 命令注入 critical 漏洞。
+# v0.1.4 变化：新增 M87 磁力链接解析与边下边播（media-convert 下载页签「磁力链接」模式，WebTorrent 纯 JS 主进程引擎、
+# lumin-media://magnet/ 边下边播、合规三重呈现）；发包前安全审计清零——tar 升 8.1.2（19 high）、
+# ip@2.0.1 替换为修复 fork @bybrave/ip2@3.1.0（audit:high 20 → 0）。
 #
 # Q84 双源发布：同一份 latest.yml 与安装包同时上传 GitHub Release 与 Gitee Release；
 # 客户端固定读取 electron-builder.yml 里 publish.url 指向的一份 feed（当前为 Gitee），
 # 另一处仅作下载备用源，两处版本与 SHA256 必须一致。
-version: 0.1.3
+version: 0.1.4
 files:
-  - url: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.3/Lumin-0.1.3-win-x64-setup.exe
-    sha512: pw28MBiFmVn4A3r2f/x6jDKgSnc5he/bGHRaUe/ktbW3pUMETceFo6nf3Dcdc6YIT+fbuWR5Ny3SPsf/nO17Wg==
-    size: 197765283
-path: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.3/Lumin-0.1.3-win-x64-setup.exe
-sha512: pw28MBiFmVn4A3r2f/x6jDKgSnc5he/bGHRaUe/ktbW3pUMETceFo6nf3Dcdc6YIT+fbuWR5Ny3SPsf/nO17Wg==
-releaseDate: '2026-12-01T08:21:53.374Z'
+  - url: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.4/Lumin-0.1.4-win-x64-setup.exe
+    sha512: F/wcw0WJH6n2BBNQU5qmMXOBIop23XPyiZphNlHfPYPDiD9VQASKV1m41ajT+oqCc8ooj5VfnHV1o9GmvLt6UQ==
+    size: 203428047
+path: https://gitee.com/Lateautumn00/lumin/releases/download/v0.1.4/Lumin-0.1.4-win-x64-setup.exe
+sha512: F/wcw0WJH6n2BBNQU5qmMXOBIop23XPyiZphNlHfPYPDiD9VQASKV1m41ajT+oqCc8ooj5VfnHV1o9GmvLt6UQ==
+releaseDate: '2026-12-04T04:33:36.560Z'

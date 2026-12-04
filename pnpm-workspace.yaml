@@ -8,6 +8,15 @@ overrides:
   # GHSA-ghv9-86vm-4v8m：cross-spawn <7.1.0 在 Windows 批处理子进程存在命令注入
   # （经 electron-builder 传递，2026-12-01 audit 新披露 critical）
   cross-spawn: 7.1.2
+  # GHSA-9hmx-4f52-v64x 等 19 个 high：tar <8.0.0 提取路径穿越/链接竞态系列
+  # （electron-builder→app-builder-lib / node-gyp 传递，声明 ^7.5.x，修复需 >=8.0.0；
+  # tar 8 要求 node>=22，本仓 Node 24 满足；2026-12-04 发包前审计专项，dist 实测验证）
+  tar: 8.1.2
+  # GHSA-2p57-rm9w-gvfp（high）：ip@2.0.1 isPublic SSRF 分类缺陷——上游修复版 2.0.2 已被
+  # 撤回（patched_versions_unpublished），无官方修复；替换为维护中的修复 fork
+  # @bybrave/ip2@3.1.0（MIT，API 对齐：toString/isPublic/ESM+CJS 双导出，2026-10-13 发布，
+  # npm view + 包体核对 2026-12-04；bittorrent-tracker 仅 parse-udp 调用 toString，暴露面 0）
+  ip: npm:@bybrave/ip2@3.1.0
 allowBuilds:
   protobufjs: false
   electron: true
@@ -34,3 +43,4 @@ minimumReleaseAgeExclude:
   - prettier@3.10.1
   - turbo@2.11.11
   - electron@45.3.1
+  - tar@8.1.2

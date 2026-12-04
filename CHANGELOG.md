@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-04
+
+### Added
+
+- **M87 磁力链接解析与边下边播**（`media-convert` 下载页签新增「磁力链接」模式，plan Q86/§4.87，M0–M5 全阶段收口）：**WebTorrent 3.0.21 纯 JS 主进程引擎**（零新增二进制，`MagnetEngine` 抽象层隔离、PoC 锁定 α 方案）——`parseMagnet` 纯函数（btih hex/base32 归一 + btmh，单测 31 例行覆盖 98.2%）→ metadata 获取（tracker + DHT 并行）→ 按需拉 piece 顺序优先 + readahead 边下边播；**路径 B 主用**：壳 `media-protocol.ts` 按 hostname 通用分发（新增 `MainPluginContext.registerMediaSource?` 注入 resolver，壳零工具知识），`stream.ts` 实现 RFC 7233 单区间解析 + 精确字节封装 → `lumin-media://magnet/<token>` 200/206/216 出流；引擎 managed 引用计数（probe/download/stream 三角色复用单 torrent、归零 linger 60s 延迟 destroy）。**通道** `media-convert:magnet-probe|magnet-start|magnet-play|magnet-release`（zod 校验、任务三段式 + sync，取消走通用 `lumin:task:cancel`）；错误码 `MAG_INVALID_URI / MAG_METADATA_TIMEOUT / MAG_NO_PEERS / MAG_ENGINE_MISSING / MAG_STREAM_ERROR` 5 码；settings `tools.media-convert.magnet.*`（`disclaimerAccepted` / `uploadLimit` 默认 100 KB/s 可关）。**UI 三态**：输入框 + 探测 + 示例磁力 + 拖放区空态、探测/进度（≤2Hz 节流）+ 可取消加载态、`MAG_*` 中文文案 + 详情 + 重试报错态；磁力文件列表按 mime 分流 **[播放]/[查看]**（video/audio/image），**下载页签内 NModal 弹窗播放/查看**（2026-12-04 拍板，不切播放页签，`@after-leave` 幂等 release）。**合规三重呈现**（对齐 Q5，文案 R8 定稿）：首次进入弹窗 + 分区常驻 banner + 关于页声明；仅解析用户主动粘贴链接（无搜索/推荐/DHT 爬虫索引）、默认上传限速、不执行下载内容、临时数据用后清理（断电残留不自动清扫保续传）。**验收**：磁力单测 68 例、全仓 3,679 绿；覆盖率 statements 94.48% / branches 87.59%（≫60% 基线）；smoke `docs/smoke/media-convert-magnet.md` R2 八类实测 7 类通过 + 类别 4 等价口径；e2e IPC 冒烟 9/9；实测 1080p 起播 4,505ms（<5s）、seek 1,306ms（<3s）、metadata 3,369ms（≤30s）、取消 6,205ms 结构化 `CANCELLED`；renderer chunk 增量 **17,139B gzip**（<200KB 基线）。依赖新增 `webtorrent 3.0.21`（MIT 纯 JS，plan §1.1 登记；已知传递漏洞 `ip@2.0.1` GHSA-2p57-rm9w-gvfp 暴露面 0 经 R8 留痕接受）
+
+### Changed
+
+- **安全审计清零（v0.1.4 发包前专项，`pnpm audit:high` 20 high → 0，exit 0）**：① `tar` 经 `pnpm-workspace.yaml` overrides 升 **8.1.2**——清除 GHSA-9hmx-4f52-v64x 等 19 个 high（路径穿越/链接竞态系列，electron-builder→app-builder-lib/node-gyp 传递，声明 `^7.5.x` 修复需 ≥8.0.0；tar 8 要求 node≥22 本仓 24 满足，`pnpm dist` 实测打包通过）；② `ip@2.0.1`（GHSA-2p57-rm9w-gvfp，isPublic SSRF）上游修复版 2.0.2 已被撤回无官方修复，overrides 替换为维护中的修复 fork **`@bybrave/ip2@3.1.0`**（MIT、零依赖、API 对齐 `toString`/`isPublic`、ESM+CJS 双导出；全树仅 `bittorrent-tracker` 服务端 `parse-udp.js` 调 `toString`，客户端不加载、暴露面 0）。均经 `npm view` + 包体核对，登记 plan §1.1「M87 安全修复」；余 3 个 moderate 不阻塞 high 门禁
+
 ## [0.1.3] - 2026-12-01
 
 ### Added
