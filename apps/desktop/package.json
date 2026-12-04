@@ -30,6 +30,7 @@
     "@lumin/tool-calculator": "workspace:*",
     "@lumin/tool-calendar": "workspace:*",
     "@lumin/tool-color-toolbox": "workspace:*",
+    "@lumin/tool-desktop-tidy": "workspace:*",
     "@lumin/tool-dev-toolbox": "workspace:*",
     "@lumin/tool-docx2pdf": "workspace:*",
     "@lumin/tool-exam-split": "workspace:*",
