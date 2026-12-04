@@ -137,6 +137,12 @@ export default defineConfig({
           statements: 80,
           branches: 80
         },
+        'packages/tools/desktop-tidy/src/**/*.ts': {
+          lines: 80,
+          functions: 80,
+          statements: 80,
+          branches: 80
+        },
         'packages/tools/dev-toolbox/src/**/*.ts': {
           lines: 80,
           functions: 80,

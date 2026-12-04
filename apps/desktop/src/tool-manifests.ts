@@ -8,6 +8,7 @@ import { manifest as exampleManifest } from '@lumin/tool-example/manifest'
 import { manifest as examSplitManifest } from '@lumin/tool-exam-split/manifest'
 import { manifest as filePreviewManifest } from '@lumin/tool-file-preview/manifest'
 import { manifest as fileScannerManifest } from '@lumin/tool-file-scanner/manifest'
+import { manifest as desktopTidyManifest } from '@lumin/tool-desktop-tidy/manifest'
 import { manifest as imageToolboxManifest } from '@lumin/tool-image-toolbox/manifest'
 import { manifest as markdownToolManifest } from '@lumin/tool-markdown-tool/manifest'
 import { manifest as mediaConvertManifest } from '@lumin/tool-media-convert/manifest'
@@ -29,6 +30,7 @@ export const toolManifests: readonly ToolManifest[] = [
   mindmapManifest,
   markdownToolManifest,
   fileScannerManifest,
+  desktopTidyManifest,
   mediaConvertManifest,
   colorToolboxManifest,
   timeToolboxManifest,

@@ -94,6 +94,18 @@ const workspaceAlias = [
     replacement: r('../../packages/tools/file-scanner/src/renderer/$1')
   },
   {
+    find: /^@lumin\/tool-desktop-tidy\/manifest$/,
+    replacement: r('../../packages/tools/desktop-tidy/src/manifest.ts')
+  },
+  {
+    find: /^@lumin\/tool-desktop-tidy\/node$/,
+    replacement: r('../../packages/tools/desktop-tidy/src/node.ts')
+  },
+  {
+    find: /^@lumin\/tool-desktop-tidy\/renderer\/(.+)$/,
+    replacement: r('../../packages/tools/desktop-tidy/src/renderer/$1')
+  },
+  {
     find: /^@lumin\/tool-text-toolbox\/manifest$/,
     replacement: r('../../packages/tools/text-toolbox/src/manifest.ts')
   },

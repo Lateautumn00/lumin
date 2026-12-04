@@ -1,5 +1,6 @@
 import type { RegisterMain } from '@lumin/plugin-api'
 import { registerMain as colorToolboxRegisterMain } from '@lumin/tool-color-toolbox/node'
+import { registerMain as desktopTidyRegisterMain } from '@lumin/tool-desktop-tidy/node'
 import { registerMain as devToolboxRegisterMain } from '@lumin/tool-dev-toolbox/node'
 import { registerMain as docx2pdfRegisterMain } from '@lumin/tool-docx2pdf/node'
 import { registerMain as exampleRegisterMain } from '@lumin/tool-example/node'
@@ -16,6 +17,7 @@ import { registerMain as textToolboxRegisterMain } from '@lumin/tool-text-toolbo
 
 export const toolMains: Readonly<Record<string, RegisterMain>> = {
   'color-toolbox': colorToolboxRegisterMain,
+  'desktop-tidy': desktopTidyRegisterMain,
   'dev-toolbox': devToolboxRegisterMain,
   docx2pdf: docx2pdfRegisterMain,
   example: exampleRegisterMain,
