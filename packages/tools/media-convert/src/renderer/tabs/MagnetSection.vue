@@ -5,11 +5,11 @@
 // M4 合规三重呈现（#1 首次弹窗 + #2 常驻 banner；#3 关于页声明在壳层，spec magnet-m4-spec D1）
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { NButton, NCheckbox, NEmpty, NInput, NModal, NSpace, NTag, NText } from 'naive-ui'
-import { Download, Play, RotateCcw, ShieldCheck, Sparkles } from '@lucide/vue'
+import { Download, Image as ImageIcon, Play, RotateCcw, ShieldCheck, Sparkles } from '@lucide/vue'
 import { toStructuredError, type StructuredError, type TaskEvent } from '@lumin/shared'
 import TaskProgress from '@lumin/ui/TaskProgress.vue'
-import { play, probe, start } from '../clients/magnet'
-import type { MagnetPlayResult, MagnetProbeResult } from '../../download/magnet/schema'
+import { play, probe, release, start } from '../clients/magnet'
+import type { MagnetProbeResult } from '../../download/magnet/schema'
 
 /** 示例磁力（Sintel CC-BY 自由影片，infohash 经 M1 PoC 实测；M-U 空态示例） */
 const SAMPLE_MAGNET =
@@ -25,8 +25,6 @@ const MAGNET_BANNER_TEXT = 'P2P 点对点传输（会自动上传已下载数据
 /** 免责已确认 settings 键（完整键 tools.media-convert.magnet.disclaimerAccepted，独立于视频模式） */
 const DISCLAIMER_KEY = 'tools.media-convert.magnet.disclaimerAccepted'
 
-const emit = defineEmits<{ play: [result: MagnetPlayResult] }>()
-
 const uri = ref('')
 const phase = ref<'idle' | 'probing' | 'ready' | 'running'>('idle')
 const probeResult = ref<MagnetProbeResult | null>(null)
@@ -38,6 +36,17 @@ const errorDetail = ref('')
 const disclaimerAccepted = ref(false)
 const disclaimerVisible = ref(false)
 const dontShowAgain = ref(true)
+
+// —— 弹窗查看器（2026-12-04 用户拍板：[播放]/[查看] 在当前窗口弹窗，不再切播放页签） ——
+/** 本次探测所用磁力（查看/播放以探测时 URI 为准，防输入框后续被改） */
+const probedUri = ref('')
+const viewerVisible = ref(false)
+const viewer = ref<{
+  token: string
+  url: string
+  name: string
+  kind: 'video' | 'audio' | 'image'
+} | null>(null)
 
 let unsubscribe: (() => void) | null = null
 let currentTaskId = ''
@@ -83,9 +92,17 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`
 }
 
-/** 可播放判定：引擎按扩展名推断的 video/* 或 audio/* 且非空文件 */
-function isPlayable(file: MagnetProbeResult['files'][number]): boolean {
-  return file.length > 0 && (file.type.startsWith('video/') || file.type.startsWith('audio/'))
+/**
+ * 文件可查看类型判定（非空文件）
+ * @param file 探测出的文件行
+ * @returns video=播放、audio=播放、image=查看；null=不展示按钮
+ */
+function viewerKind(file: MagnetProbeResult['files'][number]): 'video' | 'audio' | 'image' | null {
+  if (file.length <= 0) return null
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('audio/')) return 'audio'
+  if (file.type.startsWith('video/')) return 'video'
+  return null
 }
 
 async function runProbe(): Promise<void> {
@@ -96,6 +113,7 @@ async function runProbe(): Promise<void> {
   phase.value = 'probing'
   try {
     probeResult.value = await probe({ uri: target })
+    probedUri.value = target
     phase.value = 'ready'
   } catch (err) {
     showError(err)
@@ -143,15 +161,35 @@ async function cancelTask(): Promise<void> {
   }
 }
 
-/** 打开播放会话 → emit 交上层切播放页签 */
-async function runPlay(fileIndex: number): Promise<void> {
+/**
+ * 打开弹窗查看器（video/audio 弹窗播放、image 弹窗查看）——
+ * 磁力会话经 magnet-play 出流 lumin-media://magnet/，关闭即幂等 release
+ * @param file 目标文件行
+ * @param fileIndex 文件在 torrent 中的数组下标（magnet-play 入参）
+ */
+async function openViewer(
+  file: MagnetProbeResult['files'][number],
+  fileIndex: number
+): Promise<void> {
+  const kind = viewerKind(file)
+  if (kind === null || probedUri.value === '') return
   clearError()
+  closeViewer()
   try {
-    const result = await play({ uri: uri.value.trim(), fileIndex })
-    emit('play', result)
+    const result = await play({ uri: probedUri.value, fileIndex })
+    viewer.value = { token: result.token, url: result.url, name: result.name, kind }
+    viewerVisible.value = true
   } catch (err) {
     showError(err)
   }
+}
+
+/** 关闭查看器并释放磁力会话（幂等；fire-and-forget，会话由引用计数兜底） */
+function closeViewer(): void {
+  const current = viewer.value
+  viewer.value = null
+  viewerVisible.value = false
+  if (current !== null) void release({ token: current.token }).catch(() => undefined)
 }
 
 function retry(): void {
@@ -217,7 +255,10 @@ onMounted(() => {
     })
 })
 
-onUnmounted(detach)
+onUnmounted(() => {
+  detach()
+  closeViewer()
+})
 </script>
 
 <template>
@@ -324,14 +365,16 @@ onUnmounted(detach)
               </div>
             </div>
             <NButton
-              v-if="isPlayable(file)"
+              v-if="viewerKind(file) !== null"
               size="tiny"
               type="primary"
               quaternary
               :disabled="phase === 'probing'"
-              @click="runPlay(index)"
+              @click="openViewer(file, index)"
             >
-              <Play class="mr-1 h-3.5 w-3.5" />播放
+              <Play v-if="viewerKind(file) !== 'image'" class="mr-1 h-3.5 w-3.5" />
+              <ImageIcon v-else class="mr-1 h-3.5 w-3.5" />
+              {{ viewerKind(file) === 'image' ? '查看' : '播放' }}
             </NButton>
           </div>
         </div>
@@ -366,6 +409,36 @@ onUnmounted(detach)
         <NCheckbox v-model:checked="dontShowAgain">不再提示</NCheckbox>
         <NButton type="primary" @click="acceptDisclaimer">同意并继续</NButton>
       </div>
+    </NModal>
+
+    <!-- 弹窗查看器（video/audio 播放、image 查看；关闭即 release 磁力会话） -->
+    <NModal
+      v-model:show="viewerVisible"
+      preset="card"
+      :title="viewer?.name ?? '查看'"
+      class="max-w-4xl"
+      @after-leave="closeViewer"
+    >
+      <video
+        v-if="viewer?.kind === 'video'"
+        :src="viewer.url"
+        controls
+        autoplay
+        class="max-h-[70vh] w-full rounded-[var(--lumin-radius-md)] bg-black"
+      />
+      <audio
+        v-else-if="viewer?.kind === 'audio'"
+        :src="viewer.url"
+        controls
+        autoplay
+        class="w-full"
+      />
+      <img
+        v-else-if="viewer?.kind === 'image'"
+        :src="viewer.url"
+        :alt="viewer.name"
+        class="mx-auto max-h-[70vh] rounded-[var(--lumin-radius-md)]"
+      />
     </NModal>
   </div>
 </template>

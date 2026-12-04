@@ -24,7 +24,6 @@ import { clearHistory, history, markPause, probe, revealPath, start } from '../c
 import CookieDialog from './CookieDialog.vue'
 import MagnetSection from './MagnetSection.vue'
 import type { HistoryEntry, Preset, ProbeResult } from '../../download/schema'
-import type { MagnetPlayResult } from '../../download/magnet/schema'
 
 /** 免责文案正文（plan §4.5 / spec §0 同源，修改须重走 R8） */
 const DISCLAIMER_TEXT =
@@ -56,7 +55,6 @@ const dontShowAgain = ref(true)
 
 // —— 模式开关（M3 M-U：在线视频 | 磁力链接；默认视频保持既有行为与 e2e 定位） ——
 const mode = ref<'video' | 'magnet'>('video')
-const emit = defineEmits<{ play: [result: MagnetPlayResult] }>()
 
 // —— 输入与 probe ——
 const url = ref('')
@@ -456,6 +454,6 @@ onUnmounted(detach)
     </template>
 
     <!-- 磁力链接模式（M3 M-U 三态分区；[播放] 透传至 ToolView 切播放页签） -->
-    <MagnetSection v-else @play="emit('play', $event)" />
+    <MagnetSection v-else />
   </div>
 </template>

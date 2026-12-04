@@ -7,7 +7,7 @@
                不复制、不转码；播放/暂停/进度/音量/倍速/全屏一律用原生 <video controls>。
 -->
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { NButton } from 'naive-ui'
 import { AlertTriangle, RotateCcw, Video } from '@lucide/vue'
 import { formatBytes, toStructuredError, type StructuredError } from '@lumin/shared'
@@ -15,14 +15,9 @@ import DropZone from '@lumin/ui/DropZone.vue'
 import { isRetryable, playbackError, toolError } from '../../player/errors'
 import { UNSUPPORTED_HINT, VIDEO_ACCEPT } from '../../player/formats'
 import type { ResolveResult } from '../../player/schema'
-import type { MagnetPlayResult } from '../../download/magnet/schema'
 import { resolve } from '../clients/player'
-import { release } from '../clients/magnet'
 
 defineOptions({ name: 'VideoPlayerToolView' })
-
-const props = defineProps<{ magnet?: MagnetPlayResult | null }>()
-const emit = defineEmits<{ 'magnet-consumed': [] }>()
 
 /** 页面阶段：空 / 解析中 / 就绪 / 报错 */
 type Phase = 'empty' | 'loading' | 'ready' | 'error'
@@ -33,8 +28,6 @@ const video = ref<ResolveResult | null>(null)
 const errInfo = ref<StructuredError | null>(null)
 const buffering = ref(false)
 const videoEl = ref<HTMLVideoElement | null>(null)
-/** 当前磁力播放会话 token（M3 路径 B；空串 = 无会话） */
-let activeToken = ''
 
 const metaText = computed(() =>
   video.value === null ? '' : `${video.value.mime} · ${formatBytes(video.value.size)}`
@@ -51,7 +44,6 @@ function showError(err: unknown): void {
  * @param path 视频绝对路径
  */
 async function openFile(path: string): Promise<void> {
-  releaseMagnet()
   filePath.value = path
   video.value = null
   errInfo.value = null
@@ -66,36 +58,6 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
-/** 释放磁力播放会话（幂等；失败静默——会话由引用计数与进程退出兜底） */
-function releaseMagnet(): void {
-  if (activeToken === '') return
-  void release({ token: activeToken }).catch(() => undefined)
-  activeToken = ''
-}
-
-/**
- * 挂载磁力播放会话（magnet-play 结果直接可播，跳过 player-resolve）
- * @param result 磁力播放会话产物
- */
-function openMagnet(result: MagnetPlayResult): void {
-  releaseMagnet()
-  filePath.value = ''
-  video.value = { url: result.url, name: result.name, size: result.size, mime: result.mime }
-  activeToken = result.token
-  errInfo.value = null
-  buffering.value = false
-  phase.value = 'ready'
-  emit('magnet-consumed')
-}
-
-// 磁力会话注入（ToolView 透传下载页签 [播放] 结果）
-watch(
-  () => props.magnet,
-  (value) => {
-    if (value != null) openMagnet(value)
-  }
-)
-
 /** 重试当前文件；无文件时回到空态 */
 async function retry(): Promise<void> {
   if (filePath.value === '') {
@@ -107,7 +69,6 @@ async function retry(): Promise<void> {
 
 /** 换一个视频 */
 function reset(): void {
-  releaseMagnet()
   if (videoEl.value !== null) {
     videoEl.value.pause()
     videoEl.value.removeAttribute('src')
@@ -145,8 +106,6 @@ function onWaiting(): void {
 function onPlaying(): void {
   buffering.value = false
 }
-
-onUnmounted(releaseMagnet)
 </script>
 
 <template>
