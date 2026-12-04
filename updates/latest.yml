@@ -1,8 +1,8 @@
-version: 0.1.5
+version: 0.1.6
 files:
-  - url: Lumin-0.1.5-win-x64-setup.exe
-    sha512: 6k+YMoVyFuYA6l7r+LtYRl6/C+tZYgt8R58qdPQ8Rj6/3riu3iAHpP36nvltZIHpyInD/ZR34OAOJaA+u63C3Q==
-    size: 203473235
-path: Lumin-0.1.5-win-x64-setup.exe
-sha512: 6k+YMoVyFuYA6l7r+LtYRl6/C+tZYgt8R58qdPQ8Rj6/3riu3iAHpP36nvltZIHpyInD/ZR34OAOJaA+u63C3Q==
-releaseDate: '2026-12-04T09:25:38.966Z'
+  - url: Lumin-0.1.6-win-x64-setup.exe
+    sha512: NR3yEtfgHUkPcItwfoxC6/VZvPWPCnGrhClaya+sh1S9XEfDC2jXXi4+YZzqwN06cizqAFPxlTcXJNFTgkmXhg==
+    size: 203476503
+path: Lumin-0.1.6-win-x64-setup.exe
+sha512: NR3yEtfgHUkPcItwfoxC6/VZvPWPCnGrhClaya+sh1S9XEfDC2jXXi4+YZzqwN06cizqAFPxlTcXJNFTgkmXhg==
+releaseDate: '2026-12-04T11:23:58.176Z'
