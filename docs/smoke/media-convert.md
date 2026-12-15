@@ -41,6 +41,8 @@
 | 容器组合校验   | webm/avi/flv/ts + H.265 → `MC_PARAM_INVALID`；奇数自定义分辨率拒绝            | 通过（`compat.test.ts` / `schema.test.ts`）                  |
 | 截取参数       | `-ss/-to` + 精确重编码；`fastCopy` → `-c copy`                                | 通过（`encode.test.ts`）                                     |
 | 提取音频       | 5 格式 codec 映射；wav/flac 忽略码率；无音频轨 → `MC_NO_STREAM`               | 通过（`encode.test.ts` / `node.test.ts`）                    |
+| 提取 M90 参数  | 采样率/声道：`-ar 44100 -ac 1` 落参且产物 probe 生效；0/0 不落参；default(0)；非法值拒绝 | 通过（`encode.test.ts` / `schema.test.ts` + 实测 probe：`44100 Hz, mono`） |
+| 提取实测（M90） | 1154.4MB/600s 样片：MP3 320k 4.22s、WAV 0.73s、FLAC 1.23s、M4A 42.30s、OGG 4.36s；mp4/avi/mov/mkv/webm 5 容器提取全过 | 通过（2026-12-15 实测，命令与数据见 `docs/opencode/feature-research-extract-audio-2026-12-15.md` §1/§4） |
 | 音频互转       | 7 格式映射；`-vn` 丢弃封面；视频输入 → `MC_FILE_UNSUPPORTED`                  | 通过（`encode.test.ts` / `node.test.ts` / e2e）              |
 | 压缩参数       | 三档 CRF/preset/码率；maxHeight 0 不加 `-vf`，其余 `scale=min(...)`           | 通过（`encode.test.ts`）                                     |
 | 命名模板       | `{stem}.{ext}` / `.remux.{ext}` / `.cut_*` / `.audio.{ext}` / `.c{level}.mp4` | 通过（`naming.test.ts`）                                     |
