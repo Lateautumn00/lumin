@@ -204,8 +204,24 @@ function audioCodecArgs(format: AudioFormat, bitrate: number): string[] {
 }
 
 /**
- * 提取音频参数（wav/flac 无损，忽略码率）
- * @param options 格式 + 码率
+ * 采样率参数（提取音频与音频互转共用；0 = 保持原始）
+ * @param sampleRate 采样率 Hz
+ */
+function audioSampleArgs(sampleRate: number): string[] {
+  return sampleRate > 0 ? ['-ar', String(sampleRate)] : []
+}
+
+/**
+ * 声道参数（提取音频与音频互转共用；0 = 保持原始）
+ * @param channels 声道数
+ */
+function audioChannelArgs(channels: number): string[] {
+  return channels > 0 ? ['-ac', String(channels)] : []
+}
+
+/**
+ * 提取音频参数（wav/flac 无损，忽略码率；0 = 保持原始采样率/声道）
+ * @param options 格式 + 码率 + 采样率 + 声道
  * @param input 输入路径
  * @param output 输出路径
  */
@@ -220,6 +236,8 @@ export function buildExtractAudioArgs(
     input,
     '-vn',
     ...audioCodecArgs(options.format, options.bitrate),
+    ...audioSampleArgs(options.sampleRate),
+    ...audioChannelArgs(options.channels),
     output
   ]
 }
@@ -235,16 +253,14 @@ export function buildAudioConvertArgs(
   input: string,
   output: string
 ): string[] {
-  const sampleRate = options.sampleRate > 0 ? ['-ar', String(options.sampleRate)] : []
-  const channels = options.channels > 0 ? ['-ac', String(options.channels)] : []
   return [
     ...COMMON_PREFIX,
     '-i',
     input,
     '-vn',
     ...audioCodecArgs(options.format, options.bitrate),
-    ...sampleRate,
-    ...channels,
+    ...audioSampleArgs(options.sampleRate),
+    ...audioChannelArgs(options.channels),
     output
   ]
 }

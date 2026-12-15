@@ -104,6 +104,40 @@ describe('process discriminated union', () => {
     ).toBe(true)
   })
 
+  it('extract-audio 采样率/声道：缺省补 0、显式值通过、非法值拒绝（M90）', () => {
+    const base = { files: ['a.mp4'], outputDir: 'C:\\out', mode: 'extract-audio' as const }
+    // 缺省 → default(0)
+    const defaulted = processPayloadSchema.safeParse({
+      ...base,
+      options: { format: 'mp3', bitrate: 192 }
+    })
+    expect(defaulted.success).toBe(true)
+    if (defaulted.success && defaulted.data.mode === 'extract-audio') {
+      expect(defaulted.data.options.sampleRate).toBe(0)
+      expect(defaulted.data.options.channels).toBe(0)
+    }
+    // 显式值通过
+    expect(
+      processPayloadSchema.safeParse({
+        ...base,
+        options: { format: 'wav', bitrate: 128, sampleRate: 48000, channels: 2 }
+      }).success
+    ).toBe(true)
+    // 非法采样率 / 声道拒绝
+    expect(
+      processPayloadSchema.safeParse({
+        ...base,
+        options: { format: 'mp3', bitrate: 192, sampleRate: 32000, channels: 0 }
+      }).success
+    ).toBe(false)
+    expect(
+      processPayloadSchema.safeParse({
+        ...base,
+        options: { format: 'mp3', bitrate: 192, sampleRate: 0, channels: 3 }
+      }).success
+    ).toBe(false)
+  })
+
   it('八容器 / 七音频格式均被接受', () => {
     const base = { files: ['a.mp4'], outputDir: 'C:\\out' }
     for (const format of ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4v']) {

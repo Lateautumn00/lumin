@@ -208,10 +208,12 @@ export const trimOptionsSchema = z.object({
   fastCopy: z.boolean()
 })
 
-/** 提取音频参数：格式 + 码率（wav/flac 无损忽略码率） */
+/** 提取音频参数：格式 + 码率（wav/flac 无损忽略码率）+ 采样率/声道（0 = 保持原始，M90 补齐对齐音频互转） */
 export const extractAudioOptionsSchema = z.object({
   format: z.enum(['mp3', 'm4a', 'wav', 'flac', 'ogg']),
-  bitrate: audioBitrateSchema
+  bitrate: audioBitrateSchema,
+  sampleRate: z.union([z.literal(0), z.literal(44100), z.literal(48000)]).default(0),
+  channels: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(0)
 })
 
 /** 音频互转参数：目标格式（7 种）+ 码率 + 采样率 + 声道（0 = 保持原始） */

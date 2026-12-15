@@ -141,18 +141,46 @@ describe('buildTrimArgs', () => {
 
 describe('buildExtractAudioArgs', () => {
   it('有损格式带码率、无视频', () => {
-    const args = buildExtractAudioArgs({ format: 'mp3', bitrate: 320 }, 'in.mp4', 'o.mp3')
+    const args = buildExtractAudioArgs(
+      { format: 'mp3', bitrate: 320, sampleRate: 0, channels: 0 },
+      'in.mp4',
+      'o.mp3'
+    )
     expect(args).toContain('-vn')
     expect(args.join(' ')).toContain('-c:a libmp3lame -b:a 320k')
   })
 
   it('wav/flac 无损忽略码率', () => {
-    const wav = buildExtractAudioArgs({ format: 'wav', bitrate: 128 }, 'in.mp4', 'o.wav')
+    const wav = buildExtractAudioArgs(
+      { format: 'wav', bitrate: 128, sampleRate: 0, channels: 0 },
+      'in.mp4',
+      'o.wav'
+    )
     expect(wav.join(' ')).toContain('-c:a pcm_s16le')
     expect(wav.join(' ')).not.toContain('-b:a')
-    const flac = buildExtractAudioArgs({ format: 'flac', bitrate: 192 }, 'in.mp4', 'o.flac')
+    const flac = buildExtractAudioArgs(
+      { format: 'flac', bitrate: 192, sampleRate: 0, channels: 0 },
+      'in.mp4',
+      'o.flac'
+    )
     expect(flac.join(' ')).toContain('-c:a flac')
     expect(flac.join(' ')).not.toContain('-b:a')
+  })
+
+  it('采样率/声道非 0 落 -ar/-ac，0 不落（M90）', () => {
+    const withRate = buildExtractAudioArgs(
+      { format: 'mp3', bitrate: 192, sampleRate: 44100, channels: 1 },
+      'in.mp4',
+      'o.mp3'
+    )
+    expect(withRate.join(' ')).toContain('-ar 44100 -ac 1')
+    const keep = buildExtractAudioArgs(
+      { format: 'mp3', bitrate: 192, sampleRate: 0, channels: 0 },
+      'in.mp4',
+      'o.mp3'
+    )
+    expect(keep.join(' ')).not.toContain('-ar ')
+    expect(keep.join(' ')).not.toContain('-ac ')
   })
 })
 

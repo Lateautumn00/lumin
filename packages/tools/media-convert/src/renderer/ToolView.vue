@@ -119,6 +119,8 @@ const trimEnd = ref('')
 const trimFastCopy = ref(false)
 const extractFormat = ref<'mp3' | 'm4a' | 'wav' | 'flac' | 'ogg'>('mp3')
 const extractBitrate = ref(192)
+const extractSampleRate = ref<0 | 44100 | 48000>(0)
+const extractChannels = ref<0 | 1 | 2>(0)
 const audioFormat = ref<AudioFormat>('mp3')
 const audioBitrate = ref(192)
 const audioSampleRate = ref<0 | 44100 | 48000>(0)
@@ -378,7 +380,12 @@ function buildPayload(files: string[]): ProcessPayload | null {
       mode: 'extract-audio',
       files,
       outputDir: dir,
-      options: { format: extractFormat.value, bitrate: extractBitrate.value as 128 | 192 | 320 }
+      options: {
+        format: extractFormat.value,
+        bitrate: extractBitrate.value as 128 | 192 | 320,
+        sampleRate: extractSampleRate.value,
+        channels: extractChannels.value
+      }
     }
   }
   if (tab.value === 'audio-convert') {
@@ -765,6 +772,30 @@ onUnmounted(detach)
               <option :value="320">320 kbps</option>
             </select>
             <NText v-if="extractIsLossless" depth="3" class="text-xs">无损格式忽略码率</NText>
+          </div>
+          <div class="flex items-center gap-3">
+            <NText depth="2" class="w-20 text-sm">采样率</NText>
+            <select
+              v-model.number="extractSampleRate"
+              :disabled="phase === 'running'"
+              class="rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] px-2 py-1 text-sm"
+            >
+              <option :value="0">原始</option>
+              <option :value="44100">44100 Hz</option>
+              <option :value="48000">48000 Hz</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-3">
+            <NText depth="2" class="w-20 text-sm">声道</NText>
+            <select
+              v-model.number="extractChannels"
+              :disabled="phase === 'running'"
+              class="rounded-[var(--lumin-radius-md)] border border-[var(--lumin-color-border, #e0e0e6)] px-2 py-1 text-sm"
+            >
+              <option :value="0">原始</option>
+              <option :value="1">单声道</option>
+              <option :value="2">立体声</option>
+            </select>
           </div>
         </template>
 
